@@ -4,6 +4,7 @@ import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import URDFLoader from "./vendor/URDFLoader.js";
 import { parseRobot, disposeRobots } from "../mesh_loading.mjs";
+import { TcpOverlay } from "../tcp-overlay.mjs";
 
 // Geometry is shared by the measured/target copies; do not retain raw STL buffers.
 THREE.Cache.enabled = false;
@@ -24,6 +25,9 @@ export class ArmViewer {
     this.camera.position.set(1.4, -1.6, 1.1);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
+    this.needsDraw = true;
+    this.controls.addEventListener('change', () => { this.needsDraw = true; });
+    this.tcp = new TcpOverlay(this.scene, () => { this.needsDraw = true; });
     this.scene.add(new THREE.HemisphereLight(0xcfd8e3, 0x0b0d10, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 1.8);
     key.position.set(2.5, -2.5, 4);
@@ -37,9 +41,13 @@ export class ArmViewer {
     this.ghost = null;
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
-    const loop = () => {
+    let lastDraw = -Infinity;
+    const loop = (time) => {
       this.controls.update();
-      this.renderer.render(this.scene, this.camera);
+      if (!document.hidden && this.needsDraw && time-lastDraw >= 50) {
+        this.renderer.render(this.scene, this.camera);
+        this.needsDraw = false; lastDraw = time;
+      }
       requestAnimationFrame(loop);
     };
     loop();
@@ -51,6 +59,7 @@ export class ArmViewer {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.needsDraw = true;
   }
 
   async load(urdf, armLinks = []) {
@@ -82,6 +91,8 @@ export class ArmViewer {
     this.ghost = ghost;
     this.scene.add(measured, ghost);
     this.frame(measured);
+    this.tcp.setReach(null);
+    this.needsDraw = true;
   }
 
   frame(robot) {
@@ -98,14 +109,30 @@ export class ArmViewer {
     this.camera.near = distance / 100;
     this.camera.far = distance * 20;
     this.camera.updateProjectionMatrix();
+    this.needsDraw = true;
   }
 
-  setMeasured(values) { apply(this.measured, values); }
+  setMeasured(values) { apply(this.measured, values); this.needsDraw = true; }
+
+  setCartesianMode(enabled) {
+    this.cartesianMode = enabled; this.tcp.setEnabled(enabled);
+    if (this.ghost) this.ghost.visible = !enabled;
+    this.needsDraw = true;
+  }
+
+  updateCartesian(state) {
+    const values = Object.fromEntries((state.model_joint_names || state.joint_names)
+      .map((name, i) => [name, (state.model_q_rad || state.q_rad)[i]]));
+    this.setMeasured(values); this.tcp.update(this.measured, state);
+    this.renderer.domElement.dataset.activeArm = state.selected_arm;
+    this.renderer.domElement.dataset.activeTip = state.tip;
+  }
 
   setGhost(values, visible) {
     if (!this.ghost) return;
-    this.ghost.visible = visible;
+    this.ghost.visible = visible && !this.cartesianMode;
     if (visible) apply(this.ghost, values);
+    this.needsDraw = true;
   }
 }
 

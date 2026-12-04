@@ -136,6 +136,7 @@ class ArmPage:
         return web.FileResponse(path, headers=MESH_CACHE)
 
     async def _info(self, request: web.Request) -> web.Response:
+        from hashlib import sha256
         self._require_login(request)
         model = self.console.model
         if self._view_text is not None:
@@ -161,6 +162,8 @@ class ArmPage:
                 "urdf": urdf,
                 "arm_links": list(model.arm_links) if model else [],
                 "view_model": self._view_metadata,
+                "view_model_key": sha256((self._view_text or self.console.model.source_xml).encode()).hexdigest()
+                if self.console.model else None,
             }
         )
 

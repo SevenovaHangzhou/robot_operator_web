@@ -24,18 +24,24 @@
     </div>
     <nav class="nav" aria-label="页面">
       <a href="/">状态</a><a href="/chassis">底盘操作</a><a class="on" href="/arm" aria-current="page">机械臂与头部</a>
-      <a id="jog-link" href="/jog" title="打开末端笛卡尔控制子页面">末端控制</a>
+      <a id="jog-link" href="/arm#cartesian" title="共用整机模型，切换末端笛卡尔控制">末端控制</a>
     </nav>
   </header>
 
+  <div class="control-mode-bar" role="group" aria-label="机械臂控制方式">
+    <button id="mode-joints" type="button" aria-pressed="true">关节与位姿序列</button>
+    <button id="mode-cartesian" type="button" aria-pressed="false">末端笛卡尔控制</button>
+    <span id="control-mode-note">共用整机模型 · 切换前释放当前控制权</span>
+  </div>
+
   <main class="arm-layout">
     <section class="glass card viewer-card" aria-label="整机模型">
-      <div class="head viewer-head"><b>整机模型</b><span class="legend"><i class="sw measured"></i>实测<i class="sw ghost"></i>目标预览</span></div>
+      <div class="head viewer-head"><b>整机模型</b><span class="legend"><i class="sw measured"></i>实测<span class="joint-legend"><i class="sw ghost"></i>目标预览</span><span class="cartesian-legend">TCP 轨迹 · XYZ 范围</span></span></div>
       <div id="viewer" class="viewer"></div>
       <p id="model-msg" class="overlay-msg">等待机器人模型</p>
     </section>
 
-    <div class="side">
+    <div class="side" id="joint-side">
       <section id="head-controls" class="glass card head-controls" aria-labelledby="head-title">
         <div class="head"><b id="head-title">头部</b>
           <span class="tags"><span data-head="lease" class="tag">无控制权</span><span data-head="conn" class="tag bad">未连接</span></span></div>
@@ -112,6 +118,7 @@
         </div>
       </section>
     </div>
+    <iframe id="cartesian-controls" title="末端笛卡尔控制" hidden></iframe>
   </main>
 
   <div id="login" class="login glass">

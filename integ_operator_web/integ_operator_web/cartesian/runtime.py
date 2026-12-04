@@ -33,6 +33,7 @@ class Runtime:
         from .observer import ReadOnlyJog
         self.observer = ReadOnlyJog(xml, None, joint_names=names, settings=settings)
         self.keyboard = None
+        self.reach_spec = None
         if parameters is not None:
             from ..arm.rolling_axes import held_scope_axes
             try:
@@ -52,6 +53,11 @@ class Runtime:
                                  collision_policy=CollisionPolicy(**settings['collision']),
                                  held_joint_names=held)
             self.keyboard = RealKeyboard(model, self.observer, exit_log=exit_log)
+            self.reach_spec = {'xml': xml, 'parameters': parameters, 'settings': settings,
+                'held': held, 'sources': model.collision.sources,
+                'meshes': {item['uri'][len('package://'):]:
+                           str(mesh_lookup(item['uri'][len('package://'):]))
+                           for item in model.collision.sources}}
 
     def ingest(self, status):
         age = status.get('feedback_age_s')

@@ -4,6 +4,7 @@ import { CompletionSound } from "./completion-sound.mjs";
 import { VacuumControls } from "./vacuum-controls.mjs";
 import { VacuumPressure } from "./vacuum-pressure.mjs";
 import { headControls } from "../head/app.js";
+import {canSwitch} from '../jog/reach-state.mjs';
 
 const $ = (id) => document.getElementById(id);
 const DEG = 180 / Math.PI;
@@ -26,6 +27,49 @@ let socket = null;
 let nextRequest = 1;
 const pending = new Map(); // request id -> {resolve, reject}
 let loadedModelKey = null;
+let loadedViewModelKey = null;
+let cartesianState = null;
+function controlMode(mode) {
+  if (!canSwitch({...state.status, pending: pending.size > 0}, cartesianState)) {
+    toast('请先停止运动、退出接管并释放当前控制权，再切换控制方式', true); return false;
+  }
+  if (!viewer?.measured) { toast('请等待整机模型加载完成', true); return false; }
+  const enabled = mode === 'cartesian';
+  document.body.dataset.controlMode = mode;
+  $('joint-side').hidden = enabled; $('cartesian-controls').hidden = !enabled;
+  $('mode-joints').setAttribute('aria-pressed', String(!enabled));
+  $('mode-cartesian').setAttribute('aria-pressed', String(enabled));
+  viewer.setCartesianMode(enabled);
+  if (enabled && !$('cartesian-controls').getAttribute('src')) $('cartesian-controls').src = '/arm/cartesian';
+  history.replaceState(null, '', enabled ? '#cartesian' : '#joints');
+  return true;
+}
+// The same-origin child contains controls only. The parent retains the canvas,
+// parsed robot, camera and GPU geometry across all mode switches.
+window.armCartesianHost = {
+  load: async info => {
+    if (!viewer?.measured || !info.shared_view_compatible || info.view_model_key !== loadedViewModelKey) {
+      throw new Error('共享显示模型与当前运动学不一致，请检查 18110 模型配置');
+    }
+  },
+  update: value => { if (document.body.dataset.controlMode === 'cartesian') viewer?.updateCartesian(value); },
+  report: value => { cartesianState = value; },
+  fit: selected => viewer?.frame(selected && cartesianState?.joint_names?.length
+    ? viewer.measured.joints[cartesianState.joint_names[0]] : viewer.measured),
+  focusTCP: () => viewer?.tcp.focus(viewer.camera, viewer.controls),
+  clear: () => viewer?.tcp.clear(),
+  setReach: value => viewer?.tcp.setReach(value),
+  invalidate: () => { viewer?.tcp.setEnabled(false); viewer?.tcp.setReach(null); },
+  activate: () => viewer?.tcp.setEnabled(document.body.dataset.controlMode === 'cartesian'),
+  active: () => document.body.dataset.controlMode === 'cartesian',
+  switchToJoints: () => controlMode('joints'),
+};
+$('mode-joints').addEventListener('click', () => controlMode('joints'));
+$('mode-cartesian').addEventListener('click', () => controlMode('cartesian'));
+$('jog-link').addEventListener('click', event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault(); controlMode('cartesian');
+});
 const completionAudio = new Audio('/static/arm/action-complete.mp3');
 completionAudio.preload = 'auto';
 const completionSound = new CompletionSound(completionAudio, (message) => toast(message, true));
@@ -131,6 +175,7 @@ async function start() {
   vacuumControls.start();
   viewer = viewer || new ArmViewer($("viewer"));
   if (await loadInfo()) openSocket();
+  if (location.hash === '#cartesian') controlMode('cartesian');
 }
 
 async function loadInfo() {
@@ -149,6 +194,7 @@ async function loadInfo() {
   renderSequence();
   const modelKey = info.urdf + JSON.stringify(info.arm_links || []);
   if (modelKey !== loadedModelKey) {
+    loadedViewModelKey = null;
     $("model-msg").textContent = "正在加载整车模型…";
     $("model-msg").hidden = false;
     try { await viewer.load(info.urdf, info.arm_links || []); }
@@ -158,6 +204,7 @@ async function loadInfo() {
       return true;
     }
     loadedModelKey = modelKey;
+    loadedViewModelKey = info.view_model_key;
     renderTargets();
   }
   $("model-msg").textContent = "模型已加载，等待关节数据";

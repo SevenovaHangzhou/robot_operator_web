@@ -1,7 +1,8 @@
-import * as THREE from './vendor/three.module.min.js';
-import {OrbitControls} from './vendor/OrbitControls.js';
-import URDFLoader from './vendor/URDFLoader.js';
+import * as THREE from '../arm/vendor/three.module.min.js';
+import {OrbitControls} from '../arm/vendor/OrbitControls.js';
+import URDFLoader from '../arm/vendor/URDFLoader.js';
 import {parseRobot} from '../mesh_loading.mjs';
+import {TcpOverlay} from '../tcp-overlay.mjs';
 
 export class ModelView {
   constructor(container, status) {
@@ -11,6 +12,9 @@ export class ModelView {
     this.renderer.setClearColor(0x111b1e, 1);
     container.appendChild(this.renderer.domElement);
     this.scene = new THREE.Scene();
+    this.reachOverlay = new TcpOverlay(this.scene, () => { this.needsDraw = true; });
+    this.reachOverlay.setEnabled(true);
+    this.reachOverlay.trail.visible = false; this.reachOverlay.marker.visible = false; this.reachOverlay.axes.visible = false;
     this.camera = new THREE.PerspectiveCamera(38, 1, .001, 30);
     this.camera.up.set(0, 0, 1);
     this.camera.position.set(2, -2, 1.6);
@@ -116,6 +120,9 @@ export class ModelView {
     if (this.lastState) this.update(this.lastState);
   }
 
+  setReach(preview) { this.reachOverlay.setReach(preview); }
+  invalidate() { this.reachOverlay.setReach(null); }
+
   update(state) {
     this.needsDraw = true;
     this.lastState = state;
@@ -140,6 +147,7 @@ export class ModelView {
     const jointNames = state.model_joint_names || state.joint_names, q = state.model_q_rad || state.q_rad;
     jointNames.forEach((name, i) => this.robot.joints[name]?.setJointValue(q[i]));
     this.robot.updateMatrixWorld(true);
+    this.reachOverlay.update(this.robot, state);
     const position = new THREE.Vector3(...state.tcp_mm.map(v => v / 1000));
     this.marker.position.copy(position); this.axes.position.copy(position);
     const previous = this.points.at(-1);

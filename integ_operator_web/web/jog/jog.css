@@ -13,6 +13,21 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); }
+.reach-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin-top: 10px; }
+.reach-ray { display: grid; grid-template-columns: 24px 1fr 1fr; gap: 6px; font-size: 11px; margin: 0; }
+.reach-ray span:last-child { color: var(--muted); }
+.reach-x b { color: #ff6b72; } .reach-y b { color: #77e19b; } .reach-z b { color: #66b8ff; }
+body.embedded { background: transparent; }
+body.embedded > header { display: none; }
+body.embedded main { padding: 0 4px 12px; }
+body.embedded .layout { display: flex; flex-direction: column-reverse; gap: 12px; }
+body.embedded .control-column, body.embedded .observation-column { width: 100%; position: static; }
+body.embedded .visual { padding: 14px; }
+body.embedded .visual > .section-head, body.embedded .visual > .view-label, body.embedded #model-view,
+body.embedded .intro, body.embedded .movement { display: none; }
+body.embedded .view-toolbar { margin-top: 0; }
+body.embedded .session-bar { position: sticky; top: 0; }
+body.embedded .control-actions { position: static; padding: 0; background: transparent; border: 0; box-shadow: none; }
 button, input, select, a { -webkit-tap-highlight-color: transparent; }
 button, input, select { font: inherit; }
 button {

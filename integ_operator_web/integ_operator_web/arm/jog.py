@@ -121,18 +121,24 @@ class JogPage(ArmPage):
         self._runtime_error = '未配置末端运动；请在部署时提供 --jog-config' if settings is None else '等待运行模型与 Rolling 参数'
         self._generation = 0
         self._planner_error = None
+        self._reach_task = None
         self._operators.register_page("jog", lambda: self.console.lease_holder)
 
     def add_routes(self, app):
         app.router.add_get('/jog', self._index)
+        app.router.add_get('/arm/cartesian', self._embedded_index)
         app.router.add_get('/api/jog/config', self._config)
         app.router.add_get('/api/jog/model', self._model)
         app.router.add_get('/api/jog/exits', self._exits)
+        app.router.add_post('/api/jog/reach', self._reach)
         app.router.add_get('/jog-mesh/{path:.+}', self.arm_page._view_mesh)
         app.router.add_get("/ws/jog", self._websocket)
         app.on_shutdown.append(self._on_shutdown)
 
     async def _on_shutdown(self, _app):
+        if self._reach_task:
+            self._reach_task.cancel()
+            await asyncio.gather(self._reach_task, return_exceptions=True)
         for ws in list(self._sockets):
             await ws.close(code=1001, message=b"server shutdown")
         if self._loading:
@@ -145,6 +151,14 @@ class JogPage(ArmPage):
                                   'keyboard_configured': self.settings is not None,
                                   'follow_primary': False, 'primary_console': '/arm'})
 
+    async def _embedded_index(self, _request):
+        from ..server import security_headers
+        headers = security_headers()
+        headers['Content-Security-Policy'] = headers['Content-Security-Policy'].replace(
+            "frame-ancestors 'none'", "frame-ancestors 'self'")
+        headers['X-Frame-Options'] = 'SAMEORIGIN'
+        return web.FileResponse(self._web_dir / 'index.html', headers=headers)
+
     async def _model(self, request):
         self._require_login(request)
         if not self.runtime or self._runtime_error:
@@ -153,16 +167,90 @@ class JogPage(ArmPage):
         model = self.console.control.model
         chain = self.runtime.observer.planner.chain
         from .model import load_arm_model
-        view = load_arm_model(model.source_xml, self.console.control.joint_names,
-                              mesh_prefix='/jog-mesh/')
-        return web.json_response({'urdf': view.browser_urdf, 'model_hash': model.source_sha256,
+        shared = request.query.get('shared') == '1'
+        view = None if shared else load_arm_model(model.source_xml, self.console.control.joint_names,
+                                                  mesh_prefix='/jog-mesh/')
+        from hashlib import sha256
+        display_xml = self.arm_page._view_text or model.source_xml
+        compatible = self._shared_kinematics(display_xml)
+        return web.json_response({'urdf': None if shared else view.browser_urdf,
+                                  'shared_view_compatible': compatible,
+                                  'view_model_key': sha256(display_xml.encode()).hexdigest(),
+                                  'model_hash': model.source_sha256,
                                   'frame': chain.base, 'tip': chain.tip,
                                   'tcp_xyz_m': chain.tcp[:3, 3].tolist()})
+
+    def _shared_kinematics(self, xml):
+        import numpy as np
+        from ..cartesian.errors import JogError
+        from ..cartesian.model import Chain
+        try:
+            for actual in self.runtime.observer.chains.values():
+                base = self.settings['direction_frame'] if self.settings else actual.base
+                control = Chain(actual.source_xml, base, actual.tip, margin=0)
+                view = Chain(xml, base, actual.tip, margin=0)
+                if len(view.path) != len(control.path):
+                    return False
+                for a, b in zip(view.path, control.path):
+                    if ((a.name, a.kind) != (b.name, b.kind) or
+                            not np.allclose(a.origin, b.origin, atol=1e-10, rtol=0) or
+                            not np.allclose(a.axis, b.axis, atol=1e-10, rtol=0)):
+                        return False
+            return True
+        except (JogError, ValueError):
+            return False
 
     async def _exits(self, request):
         self._require_login(request)
         keyboard = self.runtime.keyboard if self.runtime else None
         return web.json_response(keyboard.monitor.snapshot() if keyboard else {'events': []})
+
+    async def _reach(self, request):
+        self._require_login(request)
+        from ..session import same_origin
+        if not same_origin(request):
+            raise web.HTTPForbidden(text='cross-origin preview rejected')
+        from ..cartesian.errors import JogError
+        from ..cartesian.reach_preview import run, same_positions
+        from ..cartesian.runtime import identity
+        if self._reach_task:
+            return web.json_response({'message': '已有范围估计进行中，请稍后重试'}, status=409)
+        try:
+            body = await request.json()
+            runtime, c, generation = self.runtime, self.console.control, self._generation
+            if (not runtime or self._runtime_error or not runtime.reach_spec or
+                    not runtime.keyboard or self._execution_error()):
+                raise JogError('preview_unavailable', '范围估计需要当前模型、Rolling 限值和碰撞配置就绪')
+            if not isinstance(body, dict) or set(body) != {'arm'} or body['arm'] not in runtime.observer.chains:
+                raise JogError('bad_arm', '请指定已配置的机械臂')
+            side = body['arm']
+            key, positions = identity(c), dict(c.robot.positions)
+            required = runtime.keyboard.model.required_feedback_names
+            if any(n not in positions for n in required):
+                raise JogError('feedback_incomplete', '范围估计需要完整关节反馈')
+            captured = {n: positions[n] for n in required}
+
+            def valid():
+                keyboard = runtime.keyboard
+                return (self.runtime is runtime and generation == self._generation and key == identity(c)
+                    and runtime.observer.selected_arm == side and not self._runtime_error
+                    and c.authority.phase in ('idle', 'leased') and c._execution is None
+                    and keyboard.task is None and not keyboard.starting
+                    and c._clock()-c.robot.feedback_at <= .75
+                    and same_positions(c.robot.positions, captured))
+
+            if not valid():
+                raise JogError('preview_not_stationary', '请等待机械臂停稳且反馈有效后刷新范围')
+            self._reach_task = asyncio.current_task()
+            result = await run(runtime.reach_spec, captured, side, valid)
+            return web.json_response({**result, 'model_hash': c.model.source_sha256,
+                'runtime_generation': generation, 'arm': side, 'positions': captured,
+                'valid_for_s': 10.})
+        except (JogError, ValueError, TypeError) as exc:
+            return web.json_response({'error': getattr(exc, 'code', 'bad_request'), 'message': str(exc)}, status=409)
+        finally:
+            if self._reach_task is asyncio.current_task():
+                self._reach_task = None
 
     async def _refresh_runtime(self):
         if self.settings is None:

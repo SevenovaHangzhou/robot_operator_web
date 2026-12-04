@@ -2,7 +2,13 @@ import {absoluteRequest, numbers, PoseFeedback} from './pose.mjs';
 import {renderDiagnostics} from './diagnostics.mjs';
 import {JogInput, MotionFeedback, KEY_DIRECTIONS, isRotation, motionCommand} from './input.mjs';
 import {AuthoritySocket} from './gateway.mjs';
+import {ReachControls} from './reach-controls.mjs';
 const $ = id => document.getElementById(id);
+const embedded = location.pathname === '/arm/cartesian' && window.parent !== window &&
+  window.parent.location.origin === location.origin;
+const host = embedded ? window.parent.armCartesianHost : null;
+if (embedded && !host) throw new Error('共享模型宿主未就绪，请从机械臂页面打开末端控制');
+if (embedded) document.body.classList.add('embedded');
 const client = crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)),
   value => value.toString(16).padStart(2, '0')).join('');
 let state = null, epoch = '', sequence = 0, heartbeatSequence = 0, connected = false, pollBusy = false;
@@ -16,6 +22,14 @@ const poseFeedback = new PoseFeedback();
 let poseDraftArm = null;
 let feedbackRevision = 0;
 let holdId = 0;
+let authorityPending = 0;
+function reportHost() {
+  host?.report({...state, pending: authorityPending > 0, armed: Boolean(epoch) || state?.armed,
+    busy: localBusy || distanceBusy || state?.busy});
+}
+const rangeCard = document.createElement('section'); rangeCard.className = 'card reach-card';
+document.querySelector('.control-column').insertBefore(rangeCard, document.querySelector('.control-column > .controls'));
+const reachControls = new ReachControls(rangeCard, () => modelView);
 const inputEvents = [];
 function traceInput(type, event = {}) {
   inputEvents.push({type, code: event.code || '', repeat: Boolean(event.repeat),
@@ -74,10 +88,13 @@ async function request(path, body, {timeout = 5000, keepalive = false, recoverSe
   } finally { clearTimeout(timer); }
 }
 function message(text) { $('result').textContent = text; }
-function command(action, extra = {}, options) {
-  if (authoritySocket && ['acquire', 'release'].includes(action)) return authoritySocket.command(action);
-  return request(`/api/jog/${action}`, {client, epoch, seq: action === 'heartbeat' ? ++heartbeatSequence : ++sequence,
+async function command(action, extra = {}, options) {
+  authorityPending++; reportHost();
+  try {
+    if (authoritySocket && ['acquire', 'release'].includes(action)) return await authoritySocket.command(action);
+    return await request(`/api/jog/${action}`, {client, epoch, seq: action === 'heartbeat' ? ++heartbeatSequence : ++sequence,
     ...(['arm', 'velocity', 'move', 'move_rpy', 'move_pose', 'halt', 'stop'].includes(action) ? {input_events: [...inputEvents]} : {}), ...extra}, options);
+  } finally { authorityPending--; reportHost(); }
 }
 async function stop(reason = '已请求停止') {
   holdId++;
@@ -165,6 +182,7 @@ window.addEventListener('hashchange', () => {
 });
 showPanel(activePanel);
 function render() {
+  reportHost();
   const readonly = state?.readonly === true;
   const mine = state?.lease === 'you';
   const armed = Boolean(connected && epoch && state?.armed && state.epoch === epoch);
@@ -310,6 +328,7 @@ async function poll() {
       $('pose-progress').textContent = '目标草稿会保留；切换机械臂后需重新读取。';
     }
     state = next; connected = true; lastState = performance.now();
+    reachControls.update(next);
     if (!modelTask && ['mock', 'real-observe', 'real-rolling'].includes(next.mode)) modelTask = loadModel();
     if (next.mode === 'unavailable') $('model-status').textContent = '实机模型等待运行服务接入';
     const simulation = next.publication?.backend === 'mujoco_ros_mock';
@@ -377,6 +396,7 @@ async function poll() {
   } catch (error) {
     if (generation !== armGeneration) return;
     connected = false; epoch = ''; input.cancel('连接中断，已退出接管');
+    modelView?.invalidate?.(); reachControls.update(null);
     if (state?.readonly) state = {...state, feedback_fresh: false, hardware_connected: false,
       tcp_actual_speed_mm_s: null, tcp_actual_angular_speed_deg_s: null};
     $('connection').textContent = '● 连接中断'; $('connection').className = 'connection bad';
@@ -385,12 +405,19 @@ async function poll() {
 }
 async function loadModel() {
   try {
-    const [{ModelView}, info] = await Promise.all([
-      import('./model-view.mjs'), request('/api/jog/model'),
-    ]);
-    modelView = new ModelView($('model-view'), text => $('model-status').textContent = text);
+    const info = await request(embedded ? '/api/jog/model?shared=1' : '/api/jog/model');
+    if (embedded) {
+      await host.load(info);
+      modelView = {update: value => { host.activate(); host.update(value); },
+        fit: selected => host.fit(selected), focusTCP: () => host.focusTCP(), clear: () => host.clear(),
+        setReach: value => host.setReach(value), invalidate: () => host.invalidate()};
+      $('model-status').textContent = '共用操作台整机模型 · 切换控制方式无需重新加载';
+    } else {
+      const {ModelView} = await import('./model-view.mjs');
+      modelView = new ModelView($('model-view'), text => $('model-status').textContent = text);
+      await modelView.load(info);
+    }
     if (state) modelView.update(state);
-    await modelView.load(info);
     if (state?.publication?.backend === 'mujoco_ros_mock') modelView.fit(true);
     modelReady = true; render();
   } catch (error) {
@@ -531,6 +558,7 @@ pad.addEventListener('pointerdown', event => {
 });
 }
 window.addEventListener('keydown', event => {
+  if (host && !host.active()) return;
   if (event.code in KEY_DIRECTIONS && (activePanel !== 'jog' || event.target.closest?.('[role="tablist"]'))) return;
   if ((distanceBusy || state?.distance_move) && event.code in KEY_DIRECTIONS && !editable(event.target)) { event.preventDefault(); return; }
   if (isRotation(KEY_DIRECTIONS[event.code]) && !state?.rotation_supported) return;
