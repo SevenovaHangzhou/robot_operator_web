@@ -223,7 +223,7 @@ class ArmPage:
                 if operation is not None and kind not in ("stop", "release", *getattr(self, 'interrupt_commands', ())):
                     await ws.send_json({"type": "result", "id": body.get("id") if isinstance(body, dict) else None,
                                         "ok": False, "error": "busy", "message": "上一条运动请求尚未结束"})
-                elif kind in ("execute", "goto_pose", "run_sequence", "begin_motion", *getattr(self, 'concurrent_commands', ())):
+                elif kind in ("execute", "goto_pose", "run_sequence", "begin_motion", "set_control_mode", *getattr(self, 'concurrent_commands', ())):
                     # One in-flight execution. Stop/release must reach the shared
                     # authority while its worker waits for the mode service.
                     operation = asyncio.create_task(self._handle(ws, connection, message.data, login, client))
@@ -337,6 +337,12 @@ class ArmPage:
             console.acquire(connection)
         elif kind == "release":
             console.release(connection)
+        elif kind == "set_control_mode":
+            if self.entry != 'arm':
+                raise ConsoleError("mode_entry", "请在关节控制页切换控制器模式")
+            if console.modes is None:
+                raise ConsoleError("mode_unavailable", "未提供控制模式切换服务")
+            return console.modes.switch_manual(connection, body["mode"])
         elif kind == "preview":
             return console.preview(body["target"], body["gear"])
         elif kind == "execute":

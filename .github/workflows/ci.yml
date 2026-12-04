@@ -31,7 +31,7 @@ jobs:
         run: ruff check .
       - name: Cartesian UI tests
         run: |
-          node --test integ_operator_web/test/test_jog_*.mjs integ_operator_web/test/test_mesh_loading.mjs
+          node --test integ_operator_web/test/test_jog_*.mjs integ_operator_web/test/test_mesh_loading.mjs integ_operator_web/test/test_controller_mode.mjs
       - name: Shell scripts
         run: shellcheck deploy/*.sh
       - name: Repository tool tests

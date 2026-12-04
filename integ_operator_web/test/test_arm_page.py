@@ -500,7 +500,8 @@ def test_without_an_artifact_the_arm_page_has_no_view_model(setup, tmp_path):
 
 
 @pytest.mark.parametrize("cancel", ["stop", "release", "disconnect"])
-def test_mode_wait_does_not_block_stop_release_or_disconnect(setup, cancel):
+@pytest.mark.parametrize("kind", ["execute", "set_control_mode"])
+def test_mode_wait_does_not_block_stop_release_or_disconnect(setup, cancel, kind):
     import threading
     from test_arm_modes import arm_rig, TARGET as mode_target
 
@@ -520,7 +521,8 @@ def test_mode_wait_does_not_block_stop_release_or_disconnect(setup, cancel):
         assert await login(client) == 200
         ws, _ = await connect(client)
         assert (await command(ws, "acquire"))["ok"]
-        await ws.send_json({"type": "execute", "id": "waiting-mode", "target": mode_target, "gear": "leisure"})
+        await ws.send_json({"type": kind, "id": "waiting-mode", "target": mode_target,
+                            "gear": "leisure", "mode": "jtc"})
         assert await asyncio.to_thread(entered.wait, 2)
         try:
             assert not driver.sent
@@ -549,4 +551,24 @@ def test_mode_wait_does_not_block_stop_release_or_disconnect(setup, cancel):
             await asyncio.sleep(.005)
         assert not console._mode_busy and not driver.sent
 
+    run(app, scenario)
+
+
+def test_manual_mode_websocket_requires_lease_and_never_publishes_a_trajectory(setup):
+    from test_arm_modes import arm_rig
+    console, driver, _, feedback = arm_rig(setup)
+    console.release('s1')
+    app, _ = build(console)
+    async def scenario(client):
+        await login(client)
+        ws, _ = await connect(client)
+        assert (await command(ws, 'set_control_mode', mode='jtc'))['error'] == 'lease_required'
+        await command(ws, 'acquire')
+        assert (await command(ws, 'set_control_mode', mode='off'))['error'] == 'bad_mode'
+        result = await command(ws, 'set_control_mode', mode='jtc')
+        assert result['ok'] and result['control_mode']['current'] == 'jtc'
+        assert feedback.calls == ['jtc'] and not driver.sent
+        feedback.feed()
+        await command(ws, 'release')
+        await ws.close()
     run(app, scenario)

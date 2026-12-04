@@ -29,6 +29,8 @@ class ArmModes:
         current = next((m for m in ("jtc", "rolling") if self.matches(m)), "unknown")
         return {
             "automatic": True,
+            "manual_supported": True,
+            "service_available": self.available(),
             "current": current,
             "target": self.target,
             "switching": self.console._mode_busy,
@@ -36,11 +38,13 @@ class ArmModes:
         }
 
     @contextmanager
-    def select(self, connection, target):
+    def select(self, connection, target, *, manual=False):
         c = self.console
         with c._lock:
+            if target not in ("jtc", "rolling"):
+                raise ConsoleError("bad_mode", "控制模式仅支持 JTC 或 Rolling")
             permit = c._permit_for(connection)
-            entry = {"jtc": "arm", "rolling": "jog"}[target]
+            entry = "arm" if manual else {"jtc": "arm", "rolling": "jog"}[target]
             if permit is None or permit.entry != entry:
                 raise ConsoleError("lease_required", "请先获取对应页面的双臂控制权")
             c.authority.require(permit)
@@ -91,3 +95,13 @@ class ArmModes:
                 if not committed:
                     c._authority_outcome_at = c._clock()
                     c.authority.request_stop(permit, release=False)
+
+    def switch_manual(self, connection, target):
+        """Switch to controller hold only; publish no Action or Rolling window."""
+        c = self.console
+        with self.select(connection, target, manual=True):
+            with c._lock:
+                # Retain this owner until fresh post-operation standstill evidence.
+                c._authority_outcome_at = c._clock()
+                c.authority.request_stop(c._permit_for(connection), release=False)
+        return {"control_mode": self.status()}

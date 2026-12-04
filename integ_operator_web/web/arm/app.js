@@ -5,6 +5,7 @@ import { VacuumControls } from "./vacuum-controls.mjs";
 import { VacuumPressure } from "./vacuum-pressure.mjs";
 import { headControls } from "../head/app.js";
 import {canSwitch} from '../jog/reach-state.mjs';
+import {ControllerMode} from './controller-mode.mjs';
 
 const $ = (id) => document.getElementById(id);
 const DEG = 180 / Math.PI;
@@ -82,6 +83,7 @@ const head = headControls(
   () => { $("login").hidden = false; },
   (positions) => viewer?.setMeasured(positions),
 );
+const controllerMode = new ControllerMode($('controller-mode'), body => post('/api/set_control_mode', body));
 document.addEventListener('click', () => completionSound.unlock(), { capture: true });
 document.addEventListener('keydown', () => completionSound.unlock(), { capture: true });
 
@@ -165,6 +167,7 @@ function disconnected() {
   for (const request of pending.values()) request.reject(new Error("网页连接已断开"));
   pending.clear();
   state.status = null;
+  controllerMode.update(null);
   completionSound.reset();
   vacuumControls.setAccess(null);
   vacuumPressure.disconnect();
@@ -617,6 +620,7 @@ function setChip(id, text, kind = "") {
 }
 
 function onStatus(status) {
+  controllerMode.update(status, {cartesian: cartesianState});
   vacuumPressure.update(status.vacuum_pressure);
   vacuumControls.setAccess(status);
   completionSound.update(status);

@@ -32,6 +32,13 @@
     <button id="mode-joints" type="button" aria-pressed="true">关节与位姿序列</button>
     <button id="mode-cartesian" type="button" aria-pressed="false">末端笛卡尔控制</button>
     <span id="control-mode-note">共用整机模型 · 切换前释放当前控制权</span>
+    <div id="controller-mode" class="controller-mode" role="group" aria-label="控制器手动切换">
+      <span>控制器</span><b>JTC</b>
+      <button type="button" class="gear-switch" role="switch" aria-label="切换 JTC 与 Rolling 控制器"
+        aria-checked="false" data-controller="switch" disabled><span class="knob"></span></button>
+      <b>Rolling</b><span class="tag" data-controller="current">模式待确认</span>
+      <span class="controller-mode-note" data-controller="note" role="status"></span>
+    </div>
   </div>
 
   <main class="arm-layout">
