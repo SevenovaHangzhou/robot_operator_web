@@ -5,6 +5,7 @@ const DEG = 180 / Math.PI;
 export function headControls(root, loginRequired, onPositions) {
   const $ = (name) => root.querySelector(`[data-head="${name}"]`);
   let socket = null;
+  let reconnectTimer = null;
   let nextRequest = 1;
   const pending = new Map();
   const targets = new Map();
@@ -109,10 +110,26 @@ export function headControls(root, loginRequired, onPositions) {
     }
   }
 
-  function connect() {
-    if (socket && socket.readyState < WebSocket.CLOSING) return;
-    socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/head`);
-    socket.onmessage = (event) => {
+  function disconnected() {
+    for (const waiting of pending.values()) waiting.reject(new Error("头部连接已断开"));
+    pending.clear();
+    status = null;
+    $("conn").textContent = "未连接";
+    $("conn").className = "tag bad";
+    $("state").textContent = "头部连接已断开，等待重新连接";
+    $("lease").textContent = "控制权待确认";
+    for (const button of root.querySelectorAll("button")) button.disabled = true;
+  }
+
+  function connect({replace = false} = {}) {
+    if (!replace && socket && socket.readyState < WebSocket.CLOSING) return;
+    clearTimeout(reconnectTimer);
+    const previous = socket;
+    const current = socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/head`);
+    if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
+    disconnected();
+    current.onmessage = (event) => {
+      if (current !== socket) return;
       const data = JSON.parse(event.data);
       if (data.type === "status") {
         $("conn").textContent = "已连接";
@@ -126,17 +143,11 @@ export function headControls(root, loginRequired, onPositions) {
         else waiting.reject(new Error(data.message || data.error || "操作失败"));
       }
     };
-    socket.onclose = (event) => {
-      for (const waiting of pending.values()) waiting.reject(new Error("头部连接已断开"));
-      pending.clear();
-      status = null;
-      $("conn").textContent = "未连接";
-      $("conn").className = "tag bad";
-      $("state").textContent = "头部连接已断开，等待重新连接";
-      $("lease").textContent = "控制权待确认";
-      for (const button of root.querySelectorAll("button")) button.disabled = true;
+    current.onclose = (event) => {
+      if (current !== socket) return;
+      disconnected();
       if (event.code === 4401) loginRequired();
-      else setTimeout(connect, 1000);
+      else reconnectTimer = setTimeout(connect, 1000);
     };
   }
 

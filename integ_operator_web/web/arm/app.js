@@ -24,6 +24,8 @@ const state = {
 };
 let viewer = null;
 let socket = null;
+let reconnectTimer = null;
+let infoRequest = 0;
 let nextRequest = 1;
 const pending = new Map(); // request id -> {resolve, reject}
 let loadedModelKey = null;
@@ -135,43 +137,65 @@ async function guarded(action) {
 // ------------------------------------------------------------------ login
 $("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const button = event.currentTarget.querySelector('button');
+  if (button.disabled) return;
+  button.disabled = true;
+  infoRequest++; // Ignore an unauthorized GET sent before this login.
   $("login-error").textContent = "";
   try {
-    await login($("token").value);
+    await login($("token").value.trim());
     $("token").value = "";
-    start();
+    $("login").hidden = true;
+    clearTimeout(reconnectTimer);
+    const previous = socket;
+    socket = null;
+    if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
+    disconnected();
+    head.connect({replace: true});
+    await start();
   } catch (error) {
+    $("login").hidden = false;
     $("login-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 });
 
+function disconnected() {
+  for (const request of pending.values()) request.reject(new Error("网页连接已断开"));
+  pending.clear();
+  state.status = null;
+  completionSound.reset();
+  vacuumControls.setAccess(null);
+  vacuumPressure.disconnect();
+  setChip("conn-chip", "连接中断", "bad");
+  $("enable-chip").textContent = "未连接";
+  document.body.dataset.state = "down";
+  updateButtons();
+}
+
 function openSocket() {
   if (socket && socket.readyState < WebSocket.CLOSING) return;
-  socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/arm`);
-  socket.onmessage = (event) => {
+  clearTimeout(reconnectTimer);
+  const current = socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/arm`);
+  current.onmessage = (event) => {
+    if (current !== socket) return;
     const data = JSON.parse(event.data);
     if (data.type === "status") {
       $("login").hidden = true;
       onStatus(data);
     } else if (data.type === "result") settle(data);
   };
-  socket.onclose = (event) => {
-    for (const request of pending.values()) request.reject(new Error("网页连接已断开"));
-    pending.clear();
-    completionSound.reset();
-    vacuumControls.setAccess(null);
-    vacuumPressure.disconnect();
-    setChip("conn-chip", "连接中断", "bad");
-    $("enable-chip").textContent = "未连接";
-    document.body.dataset.state = "down";
+  current.onclose = (event) => {
+    if (current !== socket) return;
+    disconnected();
     // 4401: no valid session cookie; the login form exchanges the token for one.
     if (event.code === 4401) $("login").hidden = false;
-    else setTimeout(openSocket, 1000);
+    else reconnectTimer = setTimeout(openSocket, 1000);
   };
 }
 
 async function start() {
-  head.connect();
   vacuumControls.start();
   viewer = viewer || new ArmViewer($("viewer"));
   if (await loadInfo()) openSocket();
@@ -179,9 +203,17 @@ async function start() {
 }
 
 async function loadInfo() {
+  const request = ++infoRequest;
   const response = await fetch("/api/arm/info");
+  if (request !== infoRequest) return false;
   if (response.status === 401) { $("login").hidden = false; return false; }
   const info = await response.json();
+  if (request !== infoRequest) return false;
+  if (response.ok) {
+    $("login").hidden = true;
+    head.connect();
+    openSocket(); // Authentication and live status do not wait for mesh loading.
+  }
   if (!response.ok || !info.urdf) {
     setTimeout(loadInfo, 2000);
     return true;

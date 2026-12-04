@@ -386,16 +386,22 @@ $("login-form").onsubmit = async (event) => {
   connect();
 };
 
-let closedForAuth = false;
+let closedForAuth = false, socket = null, reconnectTimer = null;
 function connect() {
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/status`);
-  ws.onopen = () => { closedForAuth = false; $("login").hidden = true; };
+  clearTimeout(reconnectTimer);
+  const previous = socket;
+  const ws = socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/status`);
+  if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
+  ws.onopen = () => { if (ws === socket) closedForAuth = false; };
   ws.onmessage = (event) => {
+    if (ws !== socket) return;
+    $("login").hidden = true;
     try { render(JSON.parse(event.data)); } catch { /* keep the last good snapshot */ }
   };
   ws.onclose = (event) => {
+    if (ws !== socket) return;
     if (event.code === 4401 || event.code === 1008) { closedForAuth = true; showLogin(""); return; }
-    if (!closedForAuth) setTimeout(connect, 2000);
+    if (!closedForAuth) reconnectTimer = setTimeout(connect, 2000);
   };
 }
 connect();
