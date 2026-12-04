@@ -172,10 +172,24 @@ class ArmConsole(ArmLease):
     def _limits(self, gear: Gear, start, target) -> Limits:
         """Gear limits, capped by the Robot Model velocity of every moving joint."""
         velocity = gear.limits.velocity
+        acceleration, jerk = gear.limits.acceleration, gear.limits.jerk
+        distance = max(abs(goal-origin) for origin, goal in zip(start, target))
         for joint, origin, goal in zip(self.model.joints, start, target):
-            if abs(goal - origin) > 1e-9:
+            delta = abs(goal-origin)
+            if delta <= 1e-9:
+                continue
+            if joint.prismatic:
+                if gear.prismatic_limits is None:
+                    raise ConsoleError("missing_prismatic_limits", "移动关节需要明确配置米制速度、加速度和 jerk")
+                # The path uses the largest numerical displacement. Divide by
+                # this axis's direction to obtain consistent path-unit bounds.
+                ratio = distance / delta
+                velocity = min(velocity, min(joint.velocity, gear.prismatic_limits.velocity)*ratio)
+                acceleration = min(acceleration, gear.prismatic_limits.acceleration*ratio)
+                jerk = min(jerk, gear.prismatic_limits.jerk*ratio)
+            else:
                 velocity = min(velocity, joint.velocity)
-        return Limits(velocity, gear.limits.acceleration, gear.limits.jerk)
+        return Limits(velocity, acceleration, jerk)
 
     # ------------------------------------------------------------------ commands
     def preview(self, target: Mapping[str, float], gear_name: str) -> dict:
@@ -389,7 +403,8 @@ class ArmConsole(ArmLease):
             period = self.config.sample_period
             now = execution.plan_time(self._clock())
             cut = now + self.config.stop_lead
-            stop = plan_stop(execution.plan, cut, execution.gear.limits)
+            stop = plan_stop(execution.plan, cut,
+                             self._limits(execution.gear, execution.plan.origin, execution.plan.target))
             stopping = _Execution(
                 "stop", stop, execution.gear, execution.started, cut, execution.label
             )

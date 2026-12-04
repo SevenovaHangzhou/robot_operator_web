@@ -2,6 +2,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import URDFLoader from "./vendor/URDFLoader.js";
+import { parseRobot, disposeRobots } from "../mesh_loading.mjs";
 
 // ------------------------------------------------------------------ 3D stage
 export class Stage {
@@ -37,29 +38,27 @@ export class Stage {
     this.camera.updateProjectionMatrix();
     if (this.robot) this.frame();
   }
-  load(url, meshPrefix) {
-    return new Promise((resolve, reject) => {
-      const manager = new THREE.LoadingManager();
-      const loader = new URDFLoader(manager);
-      loader.packages = { robot_description: meshPrefix };
-      loader.onError = reject;
-      this.body = new THREE.MeshStandardMaterial({ color: 0x7a8696, metalness: 0.4, roughness: 0.45 });
-      this.dark = new THREE.MeshStandardMaterial({ color: 0x1a1e24, metalness: 0.2, roughness: 0.7 });
-      loader.load(url, (robot) => {
-        if (!robot) { reject(new Error("model parse failed")); return; }
-        this.robot = robot;
-        manager.onLoad = () => {
-          robot.traverse((c) => {
-            if (!c.isMesh) return;
-            const link = c.parent?.parent?.urdfName || "";
-            c.material = /wheel|steer/.test(link) ? this.dark : this.body;
-          });
-          this.frame();
-          resolve();
-        };
-        this.scene.add(robot);
-      });
+  async load(url, meshPrefix) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("model unavailable");
+    const loader = new URDFLoader(new THREE.LoadingManager());
+    loader.packages = { robot_description: meshPrefix };
+    const robot = await parseRobot(loader, await response.text());
+    if (this.robot) this.scene.remove(this.robot);
+    disposeRobots([this.robot]);
+    this.body = new THREE.MeshStandardMaterial({ color: 0x7a8696, metalness: 0.4, roughness: 0.45 });
+    this.dark = new THREE.MeshStandardMaterial({ color: 0x1a1e24, metalness: 0.2, roughness: 0.7 });
+    const replaced = new Set();
+    robot.traverse((c) => {
+      if (!c.isMesh) return;
+      for (const material of [c.material].flat()) replaced.add(material);
+      const link = c.parent?.parent?.urdfName || "";
+      c.material = /wheel|steer/.test(link) ? this.dark : this.body;
     });
+    for (const material of replaced) material?.dispose();
+    this.robot = robot;
+    this.scene.add(robot);
+    this.frame();
   }
   frame() {
     const sphere = new THREE.Box3().setFromObject(this.robot).getBoundingSphere(new THREE.Sphere());

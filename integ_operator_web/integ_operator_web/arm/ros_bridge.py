@@ -49,8 +49,8 @@ def _duration(seconds: float) -> Duration:
 class RosBridge(Node):
     """Feeds ``ArmConsole`` and implements its ``Driver`` protocol."""
 
-    def __init__(self, joint_state_topic: str) -> None:
-        super().__init__("integ_operator_web_arm")
+    def __init__(self, joint_state_topic: str, *, node_name="integ_operator_web_arm") -> None:
+        super().__init__(node_name)
         self.console: Optional[ArmConsole] = None
         self._group = ReentrantCallbackGroup()
         self._lock = threading.Lock()

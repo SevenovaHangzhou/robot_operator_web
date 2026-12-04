@@ -123,11 +123,17 @@ def main(argv=None) -> int:
     parser.add_argument("--software-test-only", action="store_true")
     parser.add_argument("--jog-motion-enabled", action="store_true",
                         help="allow the shared jog entry to publish via public RollingSender; never enables hardware")
+    parser.add_argument('--jog-config', type=Path,
+                        help='deployment Cartesian frames and collision policy; serves /jog on this port')
     args = parser.parse_args(argv)
     try:
         check_dds()
         os.sched_setaffinity(0, parse_cpus(args.cpus))
         load_token()  # credentials before creating any publisher
+        jog_settings = None
+        if args.jog_config is not None:
+            from .cartesian.runtime import load_settings
+            jog_settings = load_settings(args.jog_config)
         values = yaml.safe_load(args.config.read_text(encoding="utf-8"))
         params = values["integ_operator_web"]["ros__parameters"]
         view_share, view_file = view_model(args.view_model_share, args.view_model)
@@ -153,9 +159,10 @@ def main(argv=None) -> int:
                     "vacuum_script": args.vacuum_script,
                     "view_model_share": view_share,
                     "view_model_file": view_file,
+                    "jog_settings": jog_settings,
                 },
                 head={"config": args.head_config, "joint_state_topic": args.joint_state_topic},
             )
-    except (ConfigError, OSError, ValueError) as exc:
+    except (ConfigError, OSError, ValueError, ImportError) as exc:
         print(f"integ_operator_web: {exc}", file=sys.stderr)
         return 2

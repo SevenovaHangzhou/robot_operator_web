@@ -3,8 +3,10 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import URDFLoader from "./vendor/URDFLoader.js";
+import { parseRobot, disposeRobots } from "../mesh_loading.mjs";
 
-THREE.Cache.enabled = true; // both copies share one download per mesh
+// Geometry is shared by the measured/target copies; do not retain raw STL buffers.
+THREE.Cache.enabled = false;
 
 // Same body material and lighting as the status page's whole-robot view.
 const MEASURED = { color: 0x7a8696, metalness: 0.4, roughness: 0.45 };
@@ -52,14 +54,19 @@ export class ArmViewer {
   }
 
   async load(urdf, armLinks = []) {
-    // The ghost only needs the arm: skip the other meshes there (they are tens of MB).
     const keep = new Set(armLinks);
-    const armMeshes = keep.size ? meshesOf(urdf, keep) : null;
-    // Frame again once every mesh is in: the first frame may come before large meshes load.
-    const [measured, ghost] = await Promise.all([
-      parse(urdf, MEASURED, null, (robot) => this.frame(robot)),
-      parse(urdf, GHOST, armMeshes),
-    ]);
+    const measured = await parseRobot(new URDFLoader(new THREE.LoadingManager()), urdf);
+    // URDFRobot.clone rebuilds the joint/link maps, while THREE.Mesh.clone shares
+    // geometry. Targets can move independently without decoding a second robot.
+    const ghost = measured.clone();
+    const measuredMaterial = new THREE.MeshStandardMaterial(MEASURED);
+    const ghostMaterial = new THREE.MeshStandardMaterial(GHOST);
+    const replaced = new Set();
+    measured.traverse((child) => {
+      if (child.isMesh) { for (const material of [child.material].flat()) replaced.add(material); child.material = measuredMaterial; }
+    });
+    ghost.traverse((child) => { if (child.isMesh) child.material = ghostMaterial; });
+    for (const material of replaced) material?.dispose();
     if (keep.size) {
       ghost.traverse((child) => {
         if (child.isURDFVisual && !(child.parent && keep.has(child.parent.urdfName))) {
@@ -70,6 +77,7 @@ export class ArmViewer {
     for (const previous of [this.measured, this.ghost]) {
       if (previous) this.scene.remove(previous);
     }
+    disposeRobots([this.measured, this.ghost]);
     this.measured = measured;
     this.ghost = ghost;
     this.scene.add(measured, ghost);
@@ -106,48 +114,6 @@ function apply(robot, values) {
   for (const [name, value] of Object.entries(values)) {
     if (Number.isFinite(value) && robot.joints[name]) robot.joints[name].setJointValue(value);
   }
-}
-
-function meshesOf(urdf, links) {
-  const xml = new DOMParser().parseFromString(urdf, "text/xml");
-  const files = new Set();
-  for (const link of xml.querySelectorAll("robot > link")) {
-    if (!links.has(link.getAttribute("name"))) continue;
-    for (const mesh of link.querySelectorAll("visual mesh")) files.add(mesh.getAttribute("filename"));
-  }
-  return files;
-}
-
-function parse(urdf, style, onlyMeshes, onAllLoaded = null) {
-  return new Promise((resolve) => {
-    const manager = new THREE.LoadingManager();
-    const loader = new URDFLoader(manager);
-    if (onlyMeshes) {
-      loader.loadMeshCb = (path, meshManager, material, done) => {
-        if (!onlyMeshes.has(path)) {
-          done(null); // not part of the ghost
-          return;
-        }
-        loader.defaultMeshLoader(path, meshManager, material, done);
-      };
-    }
-    const material = new THREE.MeshStandardMaterial(style);
-    let robot = null;
-    let settled = false;
-    const finish = () => {
-      // One material per copy, for meshes and URDF primitives alike.
-      robot.traverse((child) => { if (child.isMesh) child.material = material; });
-      if (!settled) resolve(robot);
-      settled = true;
-    };
-    manager.onLoad = () => {
-      finish();
-      if (onAllLoaded) onAllLoaded(robot);
-    };
-    robot = loader.parse(urdf, "");
-    // A model without mesh files never triggers onLoad.
-    setTimeout(finish, 4000);
-  });
 }
 
 // Floor rings and cross of the status page's view (same radii and colours).

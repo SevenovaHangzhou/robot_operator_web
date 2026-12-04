@@ -217,10 +217,10 @@ class ArmPage:
                     kind = body.get("type") if isinstance(body, dict) else None
                 except ValueError:
                     body, kind = {}, None
-                if operation is not None and kind not in ("stop", "release"):
+                if operation is not None and kind not in ("stop", "release", *getattr(self, 'interrupt_commands', ())):
                     await ws.send_json({"type": "result", "id": body.get("id") if isinstance(body, dict) else None,
                                         "ok": False, "error": "busy", "message": "上一条运动请求尚未结束"})
-                elif kind in ("execute", "goto_pose", "run_sequence", "begin_motion"):
+                elif kind in ("execute", "goto_pose", "run_sequence", "begin_motion", *getattr(self, 'concurrent_commands', ())):
                     # One in-flight execution. Stop/release must reach the shared
                     # authority while its worker waits for the mode service.
                     operation = asyncio.create_task(self._handle(ws, connection, message.data, login, client))

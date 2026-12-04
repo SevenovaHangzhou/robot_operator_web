@@ -9,6 +9,7 @@ import math
 from .console_types import ConsoleError
 from .console_types import STATE_STALE_S
 from .rolling_hold import holding_identity
+from .rolling_axes import held_scope_axes
 
 
 def time_ns(value):
@@ -51,7 +52,7 @@ class RollingOutput:
             )
         rejections = getattr(self.bridge, "rolling_rejections", None)
         result["rejection_detail"] = (
-            rejections.matching(result["controller"], self.console.joint_names)
+            rejections.matching(result["controller"], (self.bridge.rolling_parameters or {}).get("joints", ()))
             if rejections
             else None
         )
@@ -80,6 +81,7 @@ class RollingOutput:
             identity = (c.model.source_sha256 if c.model else None, list(c.joint_names))
             if (body.get("model_sha256"), body.get("joint_names")) != identity:
                 raise ConsoleError("jog_model_mismatch", "模型或双臂轴序与主操作台不一致")
+            rolling_names = self._joint_names()
         with c._select_mode(connection, "rolling"):
             with c._lock:
                 owner = c._permit_for(connection)
@@ -94,12 +96,13 @@ class RollingOutput:
             # permit while the read-only service is in flight.
             if self.bridge.rolling_hold is None:
                 raise ConsoleError("jog_hold_unavailable", "Rolling 指令保持值查询尚未发现")
-            positions = self.bridge.rolling_hold.query(c.joint_names)
+            positions = self.bridge.rolling_hold.query(rolling_names)
             with c._lock:
                 c.authority.require(owner)
                 if (
                     not self._controller_ready()
                     or holding_identity(self.snapshot(), self.sender) != before
+                    or self._joint_names() != rolling_names
                 ):
                     raise ConsoleError("jog_hold_changed", "Rolling 保持状态已变化，未启动运动")
                 c._reserve_motion(connection)
@@ -112,6 +115,18 @@ class RollingOutput:
                     "rolling": self.snapshot(),
                     "hold_reference": self.hold_reference,
                 }
+
+    def _joint_names(self):
+        c = self.console
+        parameters = self.bridge.rolling_parameters
+        if c.model is None or parameters is None:
+            raise ConsoleError("jog_not_ready", "运行模型或 Rolling 参数未就绪")
+        names = tuple(parameters["joints"])
+        try:
+            held_scope_axes(c.model.source_xml, c.joint_names, names)
+        except ValueError as exc:
+            raise ConsoleError("jog_axes", str(exc)) from exc
+        return names
 
     def _feedback_ready(self):
         c, b = self.console, self.bridge

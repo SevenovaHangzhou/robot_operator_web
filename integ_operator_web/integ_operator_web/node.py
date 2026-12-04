@@ -145,7 +145,8 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
         view_model_file=arm["view_model_file"],
         vacuum=VacuumControl(arm["vacuum_script"]) if arm["vacuum_script"].is_file() else None,
     )
-    return page, JogPage(page), bridge
+    return page, JogPage(page, settings=arm.get('jog_settings'),
+                         exit_log=Path.home() / '.local/state/rt-control/jog-exits.jsonl'), bridge
 
 
 def head_page(head, sessions, operators, audit, static_dir, arm_control=None):

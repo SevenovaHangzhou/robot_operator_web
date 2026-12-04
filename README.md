@@ -1,6 +1,6 @@
 # robot_operator_web
 
-RT-Control 操作网页：一个进程、一个端口，页面有状态（首页）、底盘、机械臂与头部。只给台架与调试使用。
+RT-Control 操作网页：一个进程、一个端口，页面有状态（首页）、底盘、机械臂与头部、末端控制。只给台架与调试使用。
 2026-11-16 从 [robot_driver](https://github.com/SevenovaHangzhou/robot_driver) 拆出（ELECTRI-209），
 保留 `src/rt_control/integ_operator_web` 自 #159 起的提交历史。页面功能与边界见
 [integ_operator_web/README.md](integ_operator_web/README.md)。
@@ -8,11 +8,17 @@ RT-Control 操作网页：一个进程、一个端口，页面有状态（首页
 网页仍属 RT-Control 域：它和运行栈一起部署，可以使用下面列出的 RT-Control 内部接口。
 它不启动硬件、不写驱动控制字、不自动使能或复位。
 
+需要通过 ROS 目标位姿控制末端时，可使用新增的独立节点
+[robot_cartesian_motion](robot_cartesian_motion/README.md)。输入 XYZ（米）、RPY（度），默认
+线速度 0.01 m/s、角速度 3°/s，经 Mink 规划后输出 Rolling；无需运行网页服务。
+
 ## 目录
 
 | 路径 | 内容 |
 | --- | --- |
 | `integ_operator_web/` | ROS 2 Humble 包（aiohttp 服务、网页静态资源、测试） |
+| `robot_cartesian_interfaces/` | `MoveCartesian` Action：目标位姿、速度、反馈和取消结果 |
+| `robot_cartesian_motion/` | 可独立启动的 Mink → Rolling 末端目标节点，复用当前规划库 |
 | `deps.repos` | 构建依赖：`robot_interfaces` 的固定提交 |
 | `compat.yaml` | 适配的 `robot_driver` 固定提交 |
 | `tools/check_compat.py` | 检查两边固定的 `robot_interfaces` 一致，并给出模型提交 |
@@ -83,3 +89,10 @@ systemctl --user daemon-reload && systemctl --user enable --now robot-operator-w
 升级：对新提交运行 `deploy/install.sh`，再 `systemctl --user restart robot-operator-web`；回滚同理指向旧提交。
 `deploy/start.sh` 只读取环境文件中的值；`OPERATOR_WEB_VIEW_MODEL` 填该机型的模型文件（与 `robot_driver`
 机型 manifest 的 `xacro_file` 一致）。页面功能与启动参数见 [integ_operator_web/README.md](integ_operator_web/README.md)。
+
+## 可选：末端控制子页面
+
+原 18131 末端控制已接入同一服务的 `/jog`，与 `/arm` 共用登录、配置、反馈和互斥控制权。
+保留 Mink → Rolling 连续点动、相对 XYZ/RPY、绝对位姿、完整机器人和 TCP 轨迹。
+部署时安装 `requirements-jog.txt`，提供机器自身的 `--jog-config` 并显式启用 `--jog-motion-enabled`。
+未配置时页面显示原因，原有页面不受影响。配置、链路与验证边界见 [末端控制](docs/cartesian-jog.md)。

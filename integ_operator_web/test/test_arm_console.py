@@ -602,6 +602,10 @@ def test_mixed_joint_units_keep_metres_in_trajectory(setup):
     mixed = URDF.replace('name="left_joint2" type="revolute"',
                          'name="left_joint2" type="prismatic"')
     console.model = load_arm_model(mixed, JOINTS)
+    from dataclasses import replace
+    from integ_operator_web.arm.trajectory import Limits
+    console.config = replace(console.config, gears=tuple(
+        replace(g, prismatic_limits=Limits(.03, .06, .24)) for g in console.config.gears))
     info = console.static_info()
     assert [j["kind"] for j in info["joints"]] == ["revolute", "prismatic"]
     target = {"left_joint1": 0.0, "left_joint2": 0.3}

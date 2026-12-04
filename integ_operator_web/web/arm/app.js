@@ -6,9 +6,6 @@ import { VacuumPressure } from "./vacuum-pressure.mjs";
 import { headControls } from "../head/app.js";
 
 const $ = (id) => document.getElementById(id);
-const jogUrl = new URL('/jog', location.href);
-jogUrl.port = '18131';
-$("jog-link").href = jogUrl.href;
 const DEG = 180 / Math.PI;
 const unitFor = (joint) => joint.kind === "prismatic"
   ? { scale: 1000, unit: "mm", step: "1", changed: 0.5 }
@@ -154,7 +151,12 @@ async function loadInfo() {
   if (modelKey !== loadedModelKey) {
     $("model-msg").textContent = "正在加载整车模型…";
     $("model-msg").hidden = false;
-    await viewer.load(info.urdf, info.arm_links || []);
+    try { await viewer.load(info.urdf, info.arm_links || []); }
+    catch (error) {
+      $("model-msg").textContent = "三维模型加载失败，关节数值仍可使用";
+      console.error("Robot display failed", error);
+      return true;
+    }
     loadedModelKey = modelKey;
     renderTargets();
   }

@@ -371,7 +371,7 @@ function showLogin(error) {
 }
 $("login-form").onsubmit = async (event) => {
   event.preventDefault();
-  const token = $("login-token").value;
+  const token = $("login-token").value.trim();
   const response = await fetch("/api/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -29,6 +29,9 @@ jobs:
         run: python3 -m pip install --no-cache-dir ruff==0.11.13 pyyaml
       - name: Ruff
         run: ruff check .
+      - name: Cartesian UI tests
+        run: |
+          node --test integ_operator_web/test/test_jog_*.mjs integ_operator_web/test/test_mesh_loading.mjs
       - name: Shell scripts
         run: shellcheck deploy/*.sh
       - name: Repository tool tests
@@ -63,10 +66,11 @@ jobs:
           rosdep install --from-paths src --ignore-src -r -y --rosdistro humble
       - name: Build
         run: |
+          python3 -m pip install -r src/robot_operator_web/requirements-jog.txt
           source /opt/ros/humble/setup.bash
-          colcon build --packages-up-to integ_operator_web --event-handlers console_cohesion+
+          colcon build --packages-up-to robot_cartesian_motion --event-handlers console_cohesion+
       - name: Test
         run: |
           source /opt/ros/humble/setup.bash
-          colcon test --packages-select integ_operator_web --event-handlers console_cohesion+
+          colcon test --packages-select integ_operator_web robot_cartesian_motion --event-handlers console_cohesion+
           colcon test-result --verbose
