@@ -1,5 +1,5 @@
 import * as THREE from './arm/vendor/three.module.min.js';
-import {reachValid} from './jog/reach-state.mjs';
+import {reachVisible} from './jog/reach-state.mjs';
 
 // One overlay works with the existing arm viewer or the standalone jog viewer.
 export class TcpOverlay {
@@ -15,8 +15,9 @@ export class TcpOverlay {
     this.trail = new THREE.Line(this.geometry, new THREE.LineBasicMaterial({color: 0x62d9ff}));
     this.trail.frustumCulled = false;
     this.group.add(this.trail);
-    this.marker = new THREE.Mesh(new THREE.SphereGeometry(.003, 12, 8),
-      new THREE.MeshBasicMaterial({color: 0x78ffc2}));
+    this.marker = new THREE.Mesh(new THREE.SphereGeometry(.007, 12, 8),
+      new THREE.MeshBasicMaterial({color: 0xffffff, depthTest: false, depthWrite: false, toneMapped: false}));
+    this.marker.renderOrder = 17;
     this.group.add(this.marker);
     this.axes = new THREE.AxesHelper(.05); this.group.add(this.axes);
     this.trails = new Map(); this.points = []; this.enabled = false;
@@ -46,36 +47,66 @@ export class TcpOverlay {
     this.points.forEach((point, i) => point.toArray(this.positions, i*3));
     this.geometry.attributes.position.needsUpdate = true; this.geometry.setDrawRange(0, this.points.length);
     this.marker.position.copy(p); this.axes.position.copy(p);
-    if (this.preview && !reachValid(this.preview, state, performance.now())) this.setReach(null);
+    if (this.preview && !reachVisible(this.preview, state, performance.now())) this.setReach(null);
     this.dirty();
   }
   clear() { this.points.length = 0; this.geometry.setDrawRange(0, 0); this.dirty(); }
   setReach(preview) {
+    const resources = new Set();
     for (const object of [...this.range.children]) {
-      object.geometry?.dispose(); object.material?.map?.dispose(); object.material?.dispose();
+      object.traverse(child => {
+        if (child.geometry) resources.add(child.geometry);
+        for (const material of [child.material].flat()) {
+          if (material?.map) resources.add(material.map);
+          if (material) resources.add(material);
+        }
+      });
       this.range.remove(object);
     }
+    for (const resource of resources) resource.dispose();
     this.preview = preview;
-    if (preview && reachValid(preview, this.state, performance.now())) {
+    if (preview && reachVisible(preview, this.state, performance.now())) {
       const origin = new THREE.Vector3(...preview.origin_mm.map(v => v/1000));
       for (const ray of preview.rays) {
-        const color = {x: 0xff6b72, y: 0x77e19b, z: 0x66b8ff}[ray.axis[0]];
+        const color = {x: 0xff6670, y: 0x65ffa0, z: 0x63c6ff}[ray.axis[0]];
         const end = origin.clone().addScaledVector(new THREE.Vector3(...ray.direction), ray.length_mm/1000);
-        const material = ray.axis[1] === '+' ? new THREE.LineBasicMaterial({color, depthTest: false})
-          : new THREE.LineDashedMaterial({color, depthTest: false, dashSize: .008, gapSize: .004});
-        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([origin, end]), material);
-        line.renderOrder = 12; line.computeLineDistances(); this.range.add(line);
+        // WebGL ignores wide LineBasicMaterial lines on common drivers. Draw
+        // actual beam geometry so the rays remain visible in the whole model.
+        const beam = new THREE.Group(); beam.name = `tcp-range-${ray.axis}`;
+        const direction = new THREE.Vector3(...ray.direction).normalize(), length = ray.length_mm/1000;
+        for (let offset = 0; offset < length; offset += ray.axis[1] === '+' ? length : .032) {
+          const size = Math.min(ray.axis[1] === '+' ? length : .020, length-offset);
+          for (const [radius, opacity] of [[.009, .4], [.004, 1]]) {
+            const core = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, size, 8),
+              new THREE.MeshBasicMaterial({color, depthTest: false, depthWrite: false,
+                transparent: opacity < 1, opacity, toneMapped: false,
+                blending: opacity < 1 ? THREE.AdditiveBlending : THREE.NormalBlending}));
+            core.position.copy(origin).addScaledVector(direction, offset+size/2);
+            core.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+            core.renderOrder = opacity < 1 ? 13 : 14; beam.add(core);
+          }
+        }
+        for (const [radius, opacity] of [[.019, .4], [.012, 1]]) {
+          const endpoint = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 12),
+            new THREE.MeshBasicMaterial({color, depthTest: false, depthWrite: false, toneMapped: false,
+              transparent: opacity < 1, opacity,
+              blending: opacity < 1 ? THREE.AdditiveBlending : THREE.NormalBlending}));
+          endpoint.name = opacity === 1 ? `tcp-endpoint-${ray.axis}` : `tcp-endpoint-glow-${ray.axis}`;
+          endpoint.position.copy(end); endpoint.renderOrder = 15; beam.add(endpoint);
+        }
+        this.range.add(beam);
         if (ray.length_mm < 1) continue;
         const canvas = document.createElement('canvas'); canvas.width = 384; canvas.height = 64;
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = '#101719dc'; ctx.fillRect(0, 0, 384, 64);
-        ctx.font = '28px sans-serif'; ctx.fillStyle = new THREE.Color(color).getStyle();
+        ctx.font = 'bold 28px sans-serif'; ctx.fillStyle = new THREE.Color(color).getStyle();
         ctx.fillText(`${ray.axis.toUpperCase()} ${ray.capped ? '≥' : '≈'}${ray.length_mm.toFixed(1)} mm`, 10, 43);
         const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
         const label = new THREE.Sprite(new THREE.SpriteMaterial({map: texture,
           depthTest: false, depthWrite: false, sizeAttenuation: false, toneMapped: false}));
         label.renderOrder = 13;
-        label.position.copy(end).add(new THREE.Vector3(0, 0, .012)); label.scale.set(.108, .018, 1);
+        label.position.copy(end).addScaledVector(direction, .025).add(new THREE.Vector3(0, 0, .015));
+        label.scale.set(.09, .015, 1);
         this.range.add(label);
       }
     }

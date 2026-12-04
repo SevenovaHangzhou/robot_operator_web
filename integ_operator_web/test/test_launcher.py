@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import runpy
 import sys
 
 import pytest
@@ -29,6 +30,18 @@ def test_cpu_list_must_be_allowed_and_well_formed():
     for bad in ("", "3-1", "a", "-1", str(max(allowed) + 1000)):
         with pytest.raises(ValueError):
             parse_cpus(bad)
+
+
+def test_entry_script_does_not_restart_web_in_spawn_child(monkeypatch):
+    calls = []
+    monkeypatch.setattr(launcher, 'main', lambda: calls.append('web') or 0)
+    entry = Path(__file__).resolve().parents[1] / 'scripts/integ_operator_web'
+    runpy.run_path(str(entry), run_name='__mp_main__')
+    assert not calls
+    with pytest.raises(SystemExit) as result:
+        runpy.run_path(str(entry), run_name='__main__')
+    assert result.value.code == 0
+    assert calls == ['web']
 
 
 def test_ros_domain_must_be_explicit():

@@ -29,7 +29,9 @@ function reportHost() {
 }
 const rangeCard = document.createElement('section'); rangeCard.className = 'card reach-card';
 document.querySelector('.control-column').insertBefore(rangeCard, document.querySelector('.control-column > .controls'));
-const reachControls = new ReachControls(rangeCard, () => modelView);
+const reachControls = new ReachControls(rangeCard, () => modelView,
+  () => modelReady && !document.hidden && (!embedded || host.active()),
+  () => localBusy || distanceBusy || input.held.size > 0);
 const inputEvents = [];
 function traceInput(type, event = {}) {
   inputEvents.push({type, code: event.code || '', repeat: Boolean(event.repeat),
@@ -53,7 +55,9 @@ const transportReady = fetch('/api/jog/config', {cache: 'no-store'})
       authoritySocket = new AuthoritySocket(client, error => {
         connected = false; epoch = ''; armGeneration++;
         input.cancel(error.message); pointerCodes.clear();
-        if (state) state = {...state, lease: 'none', armed: false, epoch: '', authority_available: false};
+        if (state) state = {...state, lease: 'none', armed: false, epoch: '', authority_available: false,
+          feedback_fresh: false};
+        modelView?.invalidate?.();
         if (error.loginRequired && !$('login').open) $('login').showModal();
         message(error.message); render();
       });
@@ -183,6 +187,7 @@ window.addEventListener('hashchange', () => {
 showPanel(activePanel);
 function render() {
   reportHost();
+  reachControls.update(state);
   const readonly = state?.readonly === true;
   const mine = state?.lease === 'you';
   const armed = Boolean(connected && epoch && state?.armed && state.epoch === epoch);
