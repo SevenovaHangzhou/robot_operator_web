@@ -112,6 +112,28 @@ JTC 配合双臂 14 轴 Rolling。Rolling 必须是保持操作台原轴序的�
 返回 `collision_policy`，不以无碰撞检查模式执行。配置或依赖错误在页面和请求结果中明确显示。
 “可检查执行条件”仅允许发起会被拒绝的检查请求，不表示已获得运动接管，也不会创建有效输入代次。
 
+### Rolling 已切换但末端页仍为只读
+
+控制器模式与网页运动入口是两个独立状态。`current=rolling` 只表示控制器已切换；
+网页启动时还必须包含 `--jog-motion-enabled`。未传入时，页面显示
+“仅观测 · 末端运动接口未在主操作台启用（Rolling 输出关闭）”，不会因模式切换自动开放运动。
+
+先只读检查服务及所有覆盖文件：
+
+```bash
+systemctl --user cat robot-operator-web.service
+systemctl --user show robot-operator-web.service -p MainPID -p DropInPaths
+```
+
+逐项核对其中的 `EnvironmentFile`，尤其是用户配置目录和运行时目录中的临时 drop-in。
+后加载的环境文件会整项覆盖 `OPERATOR_WEB_EXTRA_ARGS`，不会追加其中的选项；
+临时文件即使保留了 `--jog-config`，也可能移除了 `--jog-motion-enabled`。
+
+确认独立 Rolling 发布入口已停用、网页各页面控制权已释放后，备份并撤销临时禁用覆盖，
+恢复正式配置，再仅重载 systemd 配置并重启网页服务。不要为修复网页只读状态重启运控或发送运动。
+恢复后只读核对末端状态中的 `motion_enabled=true`、`motion_ready=true` 和 `readonly=false`；
+操作员随后重新登录、获取共享控制权并手动开启键盘接管。
+
 ## 保留功能与边界
 
 - 完整机器人、当前臂聚焦、实测 TCP 轨迹、左右臂及单臂适配。

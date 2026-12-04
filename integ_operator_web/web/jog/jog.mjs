@@ -262,7 +262,7 @@ function render() {
     $('keyboard-status').textContent = '控制权已获取 · 可开启键盘接管';
   }
   if (readonly) {
-    $('keyboard-status').textContent = state.motion_disabled_reason ? '当前未配置 Rolling · 仅观测' : '真机只读观测 · 方向键不发送运动';
+    $('keyboard-status').textContent = state.motion_disabled_reason ? `仅观测 · ${state.motion_disabled_reason}` : '真机只读观测 · 方向键不发送运动';
     $('speed-note').textContent = '末端运动接口尚未开放，方向键不发送运动。';
     document.querySelector('.instruction').textContent = state.model_only
       ? '等待真机反馈；当前模型为零位预览，不代表实际姿态。'
