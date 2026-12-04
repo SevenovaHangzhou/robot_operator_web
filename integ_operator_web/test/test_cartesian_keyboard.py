@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import time
 from copy import deepcopy
 from types import SimpleNamespace as NS
@@ -45,7 +46,10 @@ def test_release_while_begin_is_pending_never_starts_a_trajectory(collision_mode
     asyncio.run(scenario())
 
 
-def test_release_and_stop_keep_the_browser_event_source(collision_model, observer, caplog):
+def test_release_and_stop_keep_the_browser_event_source(collision_model, observer, caplog, monkeypatch):
+    # ROS Launch loggers do not propagate to pytest's root capture handler.
+    logger = logging.getLogger(RealKeyboard.__module__)
+    monkeypatch.setattr(logger, 'handlers', [*logger.handlers, caplog.handler])
     model, _ = collision_model
     keyboard = RealKeyboard(model, observer[0])
     entry = NS(compatible=True, received_at=time.monotonic(), status={'lease': 'you'})
