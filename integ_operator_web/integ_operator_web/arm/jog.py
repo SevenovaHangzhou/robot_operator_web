@@ -229,6 +229,7 @@ class JogPage(ArmPage):
             if any(n not in positions for n in required):
                 raise JogError('feedback_incomplete', '范围估计需要完整关节反馈')
             captured = {n: positions[n] for n in required}
+            tolerances = {n: runtime.reach_tolerances[n] for n in required}
 
             def valid():
                 keyboard = runtime.keyboard
@@ -237,7 +238,7 @@ class JogPage(ArmPage):
                     and c.authority.phase in ('idle', 'leased') and c._execution is None
                     and keyboard.task is None and not keyboard.starting
                     and c._clock()-c.robot.feedback_at <= .75
-                    and same_positions(c.robot.positions, captured))
+                    and same_positions(c.robot.positions, captured, tolerances))
 
             if not valid():
                 raise JogError('preview_not_stationary', '请等待机械臂停稳且反馈有效后刷新范围')
@@ -245,6 +246,7 @@ class JogPage(ArmPage):
             result = await run(runtime.reach_spec, captured, side, valid)
             return web.json_response({**result, 'model_hash': c.model.source_sha256,
                 'runtime_generation': generation, 'arm': side, 'positions': captured,
+                'position_tolerances': tolerances,
                 'valid_for_s': 10.})
         except (JogError, ValueError, TypeError) as exc:
             return web.json_response({'error': getattr(exc, 'code', 'bad_request'), 'message': str(exc)}, status=409)
@@ -351,6 +353,8 @@ class JogPage(ArmPage):
                      authority_available=entry.status['control_authority']['phase'] != 'unverified',
                      control_authority=entry.status['control_authority'],
                      runtime_generation=self._generation)
+        if self.runtime and not self._runtime_error:
+            state['reach_position_tolerances'] = self.runtime.reach_tolerances
         return state
 
     async def _push_status(self, ws, connection, login=None):

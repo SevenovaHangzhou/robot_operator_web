@@ -7,7 +7,7 @@ import pytest
 
 from integ_operator_web.cartesian.errors import JogError
 from integ_operator_web.cartesian.reach_estimate import estimate
-from integ_operator_web.cartesian.reach_preview import run as preview, same_positions
+from integ_operator_web.cartesian.reach_preview import run as preview, same_positions, position_tolerances
 from integ_operator_web.cartesian.real_collision import CollisionPolicy
 from integ_operator_web.cartesian.real_model import ArtifactMink
 from integ_operator_web.cartesian.runtime import Runtime
@@ -78,9 +78,10 @@ def test_lift_snapshot_and_real_spawn_worker(lift_robot):
         assert result['ok'] and len(result['rays']) == 6
         assert result['frame'] == 'mount_frame'
         assert positions['mount'] == .2
-        assert same_positions(positions, captured)
-        assert not same_positions(positions | {'mount': .201}, captured)
-        assert not same_positions(positions | {'mount': float('nan')}, captured)
+        tolerance = position_tolerances(xml)
+        assert same_positions(positions, captured, tolerance)
+        assert not same_positions(positions | {'mount': .201}, captured, tolerance)
+        assert not same_positions(positions | {'mount': float('nan')}, captured, tolerance)
         with pytest.raises(JogError, match='已取消'):
             asyncio.run(preview(runtime.reach_spec, captured, 'left', lambda: False))
     finally:
@@ -109,6 +110,9 @@ def test_preview_route_auth_fencing_and_no_control_output(setup, robot, monkeypa
         assert response.status == 200
         data = await response.json()
         assert data['positions'] == positions and data['model_hash'] == console.model.source_sha256
+        assert set(data['position_tolerances']) == set(positions)
+        assert data['position_tolerances']['left_joint1'] == 2e-6
+        assert data['position_tolerances']['left_joint7'] == 2e-4
         assert not console.authority.owner() and not driver.sent
         console.authority.phase = 'moving'
         response = await client.post('/api/jog/reach', json={'arm': 'left'})
@@ -117,6 +121,17 @@ def test_preview_route_auth_fencing_and_no_control_output(setup, robot, monkeypa
         assert response.status == 403
         assert (await client.get('/arm/cartesian')).headers['X-Frame-Options'] == 'SAMEORIGIN'
     run(app, scenario)
+
+
+def test_display_snapshot_accepts_encoder_jitter_but_not_cumulative_motion_or_lift_motion():
+    xml = '<robot><joint name="arm" type="revolute"/><joint name="lift" type="prismatic"/></robot>'
+    tolerances = position_tolerances(xml)
+    captured = {'arm': .1, 'lift': .2}
+    assert same_positions({'arm': .10009, 'lift': .20000015}, captured, tolerances)
+    assert not same_positions({'arm': .1003, 'lift': .2}, captured, tolerances)
+    assert not same_positions({'arm': .1, 'lift': .20001}, captured, tolerances)
+    assert not same_positions(captured, captured, {})
+    assert not same_positions({'lift': .2}, captured, tolerances)
 
 
 def test_shared_view_checks_fixed_mounts_and_both_arm_kinematics(setup, robot):

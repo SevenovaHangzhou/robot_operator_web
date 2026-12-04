@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {reachValid, reachVisible, updateReachDisplay, canSwitch, IdleReachRefresh} from '../web/jog/reach-state.mjs';
 
 const state = {feedback_fresh: true, busy: false, model_hash: 'model', selected_arm: 'left',
-  runtime_generation: 7, model_joint_names: ['arm', 'lift', 'peer'], model_q_rad: [.1, .2, .3]};
+  runtime_generation: 7, model_joint_names: ['arm', 'lift', 'peer'], model_q_rad: [.1, .2, .3],
+  reach_position_tolerances: {arm: 2e-4, lift: 2e-6, peer: 2e-4}};
 const preview = {model_hash: 'model', runtime_generation: 7, arm: 'left',
+  position_tolerances: state.reach_position_tolerances,
   positions: {arm: .1, lift: .2, peer: .3}, receivedAt: 100, valid_for_s: 10};
 test('a ray is invalidated by motion, feedback loss, either arm, lift, model and expiry', () => {
   assert.ok(reachValid(preview, state, 200));
@@ -14,6 +16,17 @@ test('a ray is invalidated by motion, feedback loss, either arm, lift, model and
     assert.equal(reachValid(preview, {...state, ...change}, 200), false);
   }
   assert.equal(reachValid(preview, state, 10101), false);
+});
+test('display tolerates encoder jitter while rejecting cumulative drift, lift motion and missing policy', () => {
+  const jitter = {...state, model_q_rad: [.10009, .20000015, .30005]};
+  assert.ok(reachValid(preview, jitter, 200));
+  assert.equal(reachValid(preview, {...state, model_q_rad: [.1003, .2, .3]}, 200), false);
+  assert.equal(reachValid(preview, {...state, model_q_rad: [.1, .20001, .3]}, 200), false);
+  assert.equal(reachValid({...preview, position_tolerances: null}, state, 200), false);
+  const timer = new IdleReachRefresh(), idle = {...state, tcp_mm: [1, 2, 3]};
+  assert.equal(timer.ready(idle, 0, {active: true}), false);
+  assert.equal(timer.ready({...jitter, tcp_mm: idle.tcp_mm}, 750, {active: true}), true);
+  assert.equal(new IdleReachRefresh().ready({...idle, reach_position_tolerances: null}, 1000, {active: true}), false);
 });
 test('switching a retained viewer never hides an owner or pending command', () => {
   assert.ok(canSwitch({lease: 'none'}, {lease: 'other'}));

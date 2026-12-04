@@ -2,12 +2,22 @@
 import asyncio
 import multiprocessing
 import time
+import xml.etree.ElementTree as ET
 
 from .errors import JogError
 
 
-def same_positions(now, captured):
-    return all(type(now.get(n)) in (int, float) and abs(now[n]-v) <= 1e-5 for n, v in captured.items())
+def position_tolerances(xml):
+    # Display-only snapshot policy: 0.0115 degrees / 0.002 mm. The former
+    # covers measured encoder jitter; neither value is a motion tolerance.
+    policy = {'revolute': 2e-4, 'continuous': 2e-4, 'prismatic': 2e-6}
+    return {j.get('name'): policy[j.get('type')]
+            for j in ET.fromstring(xml).findall('joint') if j.get('type') != 'fixed'}
+
+
+def same_positions(now, captured, tolerances):
+    return all(type(now.get(n)) in (int, float) and n in tolerances
+               and abs(now[n]-v) <= tolerances[n] for n, v in captured.items())
 
 
 async def run(spec, positions, side, valid, *, timeout_s=15.):

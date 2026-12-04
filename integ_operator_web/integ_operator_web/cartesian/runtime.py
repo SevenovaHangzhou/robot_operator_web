@@ -32,6 +32,8 @@ class Runtime:
     def __init__(self, xml, names, parameters, settings, mesh_lookup, exit_log=None):
         from .observer import ReadOnlyJog
         self.observer = ReadOnlyJog(xml, None, joint_names=names, settings=settings)
+        from .reach_preview import position_tolerances
+        self.reach_tolerances = position_tolerances(xml)
         self.keyboard = None
         self.reach_spec = None
         if parameters is not None:

@@ -10,7 +10,8 @@ export function reachValid(preview, state, now) {
   const positions = Object.fromEntries((state.model_joint_names || state.joint_names || [])
     .map((n, i) => [n, (state.model_q_rad || state.q_rad || [])[i]]));
   return Object.entries(preview.positions).every(([n, value]) =>
-    Number.isFinite(positions[n]) && Math.abs(positions[n] - value) <= 1e-5);
+    Number.isFinite(positions[n]) && Number.isFinite(preview.position_tolerances?.[n]) &&
+    preview.position_tolerances[n] > 0 && Math.abs(positions[n] - value) <= preview.position_tolerances[n]);
 }
 
 // A retained ray is the last idle estimate, fixed at its captured origin. It is
@@ -46,8 +47,10 @@ export class IdleReachRefresh {
     if (!reachValid(this.anchor, state, now)) {
       const names = state.model_joint_names || state.joint_names || [];
       const values = state.model_q_rad || state.q_rad || [];
+      if (!names.length || names.some(n => !Number.isFinite(state.reach_position_tolerances?.[n]))) return false;
       this.anchor = {arm: state.selected_arm, model_hash: state.model_hash,
         runtime_generation: state.runtime_generation, positions: Object.fromEntries(names.map((n, i) => [n, values[i]])),
+        position_tolerances: state.reach_position_tolerances,
         receivedAt: now, valid_for_s: Infinity};
       this.settledAt = now;
     }
