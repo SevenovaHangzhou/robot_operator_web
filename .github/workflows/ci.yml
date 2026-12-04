@@ -58,7 +58,7 @@ jobs:
       - name: Import pinned dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends python3-vcstool
+          apt-get install -y --no-install-recommends python3-vcstool python3-pip
           vcs import src < src/robot_operator_web/deps.repos
       - name: Install dependencies
         run: |
