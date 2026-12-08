@@ -51,6 +51,12 @@ function controlMode(mode) {
   $('joint-side').hidden = enabled; $('cartesian-controls').hidden = !enabled;
   $('mode-joints').setAttribute('aria-pressed', String(!enabled));
   $('mode-cartesian').setAttribute('aria-pressed', String(enabled));
+  for (const [id, active] of [['arm-link', !enabled], ['jog-link', enabled]]) {
+    const link = $(id);
+    link.classList.toggle('on', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
   viewer.setCartesianMode(enabled);
   if (enabled && !$('cartesian-controls').getAttribute('src')) $('cartesian-controls').src = '/arm/cartesian';
   history.replaceState(null, '', enabled ? '#cartesian' : '#joints');
@@ -78,8 +84,12 @@ window.armCartesianHost = {
 };
 $('mode-joints').addEventListener('click', () => controlMode('joints'));
 $('mode-cartesian').addEventListener('click', () => controlMode('cartesian'));
+$('arm-link').addEventListener('click', event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault(); controlMode('joints');
+});
 $('jog-link').addEventListener('click', event => {
-  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault(); controlMode('cartesian');
 });
 const completionAudio = new Audio('/static/arm/action-complete.mp3');

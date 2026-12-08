@@ -33,7 +33,6 @@ select option, select optgroup { background: #151722; color: var(--t1); }
 .pressure-status:empty { display: none; }
 .pressure-reading.unavailable .pressure-value { color: var(--t3); font-weight: 400; }
 .pressure-reading.unavailable .pressure-unit { display: none; }
-#jog-link { color: var(--t2); }
 .control-mode-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 18px 0; }
 .control-mode-bar button[aria-pressed="true"] { color: var(--lav); border-color: var(--lav); }
 #control-mode-note { color: var(--t3); font-size: 12px; }

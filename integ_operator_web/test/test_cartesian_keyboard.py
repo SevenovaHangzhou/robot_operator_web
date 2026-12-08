@@ -46,7 +46,10 @@ def test_release_while_begin_is_pending_never_starts_a_trajectory(collision_mode
     asyncio.run(scenario())
 
 
-def test_release_and_stop_keep_the_browser_event_source(collision_model, observer, caplog):
+def test_release_and_stop_keep_the_browser_event_source(collision_model, observer, caplog, monkeypatch):
+    # ROS Launch loggers do not propagate to pytest's root capture handler.
+    logger = logging.getLogger(RealKeyboard.__module__)
+    monkeypatch.setattr(logger, 'handlers', [*logger.handlers, caplog.handler])
     model, _ = collision_model
     keyboard = RealKeyboard(model, observer[0])
     entry = NS(compatible=True, received_at=time.monotonic(), status={'lease': 'you'})
@@ -75,13 +78,7 @@ def test_release_and_stop_keep_the_browser_event_source(collision_model, observe
         json.dumps(keyboard.last_exit, allow_nan=False)
         assert 'jog_input' in caplog.text and 'jog_exit' in caplog.text
 
-    # Yomk may configure a non-propagating parent logger in an earlier test.
-    logger = logging.getLogger('integ_operator_web.cartesian.real_keyboard')
-    logger.addHandler(caplog.handler)
-    try:
-        asyncio.run(scenario())
-    finally:
-        logger.removeHandler(caplog.handler)
+    asyncio.run(scenario())
 
 
 def test_solver_failure_is_retained_after_the_browser_stop(collision_model, observer):
