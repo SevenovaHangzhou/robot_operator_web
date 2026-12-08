@@ -13,6 +13,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional
 
 from aiohttp import WSMsgType, web
 
+from .runtime.services import bind
 from .audit import AuditLog
 from .operators import Operators
 from .protocol import MAX_MESSAGE_BYTES, ProtocolError, parse_request
@@ -101,11 +102,14 @@ class OperatorServer:
 
     def build_app(self) -> web.Application:
         app = web.Application(middlewares=[self._headers_middleware])
+        self._endpoint = bind(app, "/OperatorChassis", command=self._command, snapshot=self._status)
         # The status page owns "/"; this console is the chassis page at "/chassis".
         app.router.add_get("/chassis", self._index)
         app.router.add_post("/api/login", self._login)
         app.router.add_post("/api/logout", self._sessions.logout)
         app.router.add_get("/ws", self._websocket)
+        app.router.add_get("/api/operations", self._operations)
+        app.router.add_get("/api/diagnostics", self._diagnostics)
         # A symlink install points installed assets back into the source tree.
         app.router.add_static("/static/", self._static_dir, show_index=False, follow_symlinks=True)
         for page in self._pages:
@@ -122,6 +126,17 @@ class OperatorServer:
 
     async def _index(self, _request: web.Request) -> web.FileResponse:
         return web.FileResponse(self._static_dir / "index.html")
+
+    async def _operations(self, request):
+        if self._sessions.session_of(request) is None:
+            raise web.HTTPUnauthorized()
+        return web.json_response({"events": self._audit.recent()})
+
+    async def _diagnostics(self, request):
+        if self._sessions.session_of(request) is None:
+            raise web.HTTPUnauthorized()
+        from .diagnostics import console_diagnostics
+        return web.json_response(console_diagnostics(self._pages, request.transport.get_extra_info('sockname')))
 
     async def _on_shutdown(self, _app: web.Application) -> None:
         self._arbiter.soft_stop("server_shutdown")
@@ -141,6 +156,7 @@ class OperatorServer:
         return {
             "type": "status",
             "lease": lease,
+            "control_holders": self._operators.holders(),
             "gear": snap.gear,
             "moving": snap.moving,
             "stopping_fast": snap.stopping_fast,
@@ -157,7 +173,7 @@ class OperatorServer:
 
     async def _push_status(self, ws: web.WebSocketResponse, session: str) -> None:
         while not ws.closed:
-            await ws.send_json(self._status(session))
+            await ws.send_json(self._endpoint.snapshot(session))
             await asyncio.sleep(self._status_period)
 
     async def _websocket(self, request: web.Request) -> web.StreamResponse:
@@ -173,7 +189,7 @@ class OperatorServer:
         client = request.remote or ""
         # One lease identity per connection: closing this socket stops what it commanded.
         session = uuid.uuid4().hex
-        self._operators.connect(session, login)
+        self._operators.connect(session, login, request.remote or "")
         self._sockets.add(ws)
         await ws.send_json(
             {
@@ -259,23 +275,7 @@ class OperatorServer:
         request = None
         try:
             request = parse_request(raw)
-            if request.type == "acquire":
-                if not self._operators.may_acquire("chassis", session):
-                    raise TeleopError("lease_busy", "另一位操作员正在操作其他页面")
-                self._arbiter.acquire(session)
-            elif request.type == "release":
-                self._arbiter.release(session)
-            elif request.type == "drive":
-                if not self._drive_allowed():
-                    raise TeleopError("chassis_not_enabled", "请先连接并使能底盘")
-                self._arbiter.drive(session, request.x, request.y, request.yaw)
-            elif request.type == "gear":
-                self._arbiter.set_gear(session, request.gear)
-            elif request.type == "halt":
-                self._arbiter.halt(session)
-            elif request.type == "soft_stop":
-                self._arbiter.soft_stop()
-            elif request.type == "module_op":
+            if request.type == "module_op":
                 self._start_module_op(ws, session, request.op, request.modules)
                 return
             elif request.type == "get_fault_history":
@@ -286,6 +286,7 @@ class OperatorServer:
                 model = self._model_provider()
                 await ws.send_json(dict(model) if model else {"type": "model", "version": None})
                 return
+            self._endpoint.command(request.type, session, request)
         except (ProtocolError, TeleopError) as exc:
             # Fail closed: any rejected request leaves this session's motion stopped.
             self._arbiter.halt(session)
@@ -293,6 +294,24 @@ class OperatorServer:
             await ws.send_json({"type": "error", "code": exc.code, "message": exc.message})
             return
         self._record(request, raw, login, client, ok=True)
+
+    def _command(self, kind, session, request):
+        if request.type == "acquire":
+            if not self._operators.may_acquire("chassis", session):
+                raise TeleopError("lease_busy", "另一位操作员正在操作其他页面")
+            self._arbiter.acquire(session)
+        elif request.type == "release":
+            self._arbiter.release(session)
+        elif request.type == "drive":
+            if not self._drive_allowed():
+                raise TeleopError("chassis_not_enabled", "请先连接并使能底盘")
+            self._arbiter.drive(session, request.x, request.y, request.yaw)
+        elif request.type == "gear":
+            self._arbiter.set_gear(session, request.gear)
+        elif request.type == "halt":
+            self._arbiter.halt(session)
+        elif request.type == "soft_stop":
+            self._arbiter.soft_stop()
 
     def _record(self, request, raw, login, client, *, ok, error=""):
         kind = request.type if request is not None else "invalid"

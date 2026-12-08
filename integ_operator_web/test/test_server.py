@@ -120,6 +120,21 @@ def test_logout_ends_the_session() -> None:
     run(scenario)
 
 
+def test_diagnostics_and_operation_history_require_login_and_do_not_acquire_control():
+    async def scenario(client, arbiter):
+        for path in ('/api/diagnostics', '/api/operations'):
+            assert (await client.get(path)).status == 401
+        await login(client)
+        diagnostic = await client.get('/api/diagnostics')
+        assert diagnostic.status == 200
+        assert (await diagnostic.json())['schema_version'] == 1
+        history = await client.get('/api/operations')
+        assert history.status == 200
+        assert TOKEN not in await history.text()
+        assert arbiter.snapshot().lease_holder is None
+    run(scenario)
+
+
 def test_cross_origin_login_rejected() -> None:
     async def scenario(client, _arbiter):
         response = await client.post(

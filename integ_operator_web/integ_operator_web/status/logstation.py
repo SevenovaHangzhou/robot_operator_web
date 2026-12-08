@@ -49,6 +49,7 @@ def normalise(payload: dict, base: str, now: Optional[float] = None) -> dict:
             "report_url": base + (run.get("report_url") or ""),
         },
         "cycle": cycle,
+        "capture": run.get("capture") or {"state": "unknown"},
         "records": records,
         "fetched_at": now,
     }
@@ -107,9 +108,12 @@ class LogStation:
     """Polls one station; a failed poll keeps the previous answer and marks it stale."""
 
     def __init__(
-        self, base: str, period: float = POLL_PERIOD_S, timeout: float = REQUEST_TIMEOUT_S
+        self, base: str, period: float = POLL_PERIOD_S, timeout: float = REQUEST_TIMEOUT_S,
+        *, public_base: str = "",
     ):
         self.base = base.rstrip("/")
+        self.public_base = public_base.rstrip("/") or self.base
+        self._received_at: Optional[float] = None
         self.period = period
         self.timeout = timeout
         self._last: Optional[dict] = None
@@ -136,7 +140,8 @@ class LogStation:
                 error=self._error,
             )
         self._error = None
-        self._last = normalise(payload, self.base)
+        self._last = normalise(payload, self.public_base)
+        self._received_at = time.monotonic()
         return self._last
 
     def snapshot(self) -> dict:
@@ -146,9 +151,23 @@ class LogStation:
                 "run": None,
                 "cycle": None,
                 "records": [],
-                "error": self._error or "pending",
+                "error": "not_configured" if not self.base else self._error or "pending",
             }
-        return dict(self._last, error=self._error)
+        result = dict(self._last, error=self._error)
+        elapsed = max(0.0, time.monotonic() - self._received_at) if self._received_at is not None else 0.0
+        if result.get("cycle"):
+            cycle = dict(result["cycle"])
+            age = cycle.get("age_s")
+            cycle["age_s"] = None if age is None else round(age + elapsed, 1)
+            cycle["stale"] = bool(self._error) or age is None or age + elapsed > STALE_AFTER_S
+            result["cycle"] = cycle
+        if result.get("capture"):
+            capture = dict(result["capture"])
+            run_age = (result.get("run") or {}).get("update_age_s")
+            if self._error or run_age is None or run_age + elapsed > STALE_AFTER_S:
+                capture["state"] = "stale"
+            result["capture"] = capture
+        return result
 
     async def _loop(self) -> None:
         async with aiohttp.ClientSession() as session:
@@ -161,6 +180,15 @@ class LogStation:
         if not self.base or self._task is not None:
             return
         self._task = asyncio.ensure_future(self._loop())
+
+    async def close(self) -> None:
+        task = self._task
+        self.stop()
+        if task is not None:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
     def stop(self) -> None:
         if self._task is not None:

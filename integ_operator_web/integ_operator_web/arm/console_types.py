@@ -107,6 +107,8 @@ class Driver(Protocol):
         start: float,
         *,
         start_delay: float = 0.0,
+        trace=None,
+        takeover_deadline: Optional[float] = None,
     ) -> float: ...
 
     def cancel(self) -> None: ...
@@ -124,6 +126,8 @@ class _Execution:
         return max(now - self.started - self.time_offset, 0.0)
 
     label: str = ""
+    operation: object = None
+    interrupted: tuple = ()
 
 
 @dataclass

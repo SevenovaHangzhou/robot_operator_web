@@ -69,7 +69,7 @@ class HeadBridge(Node):
             raise HeadError("head_action_timeout", late)
         return future.result()
 
-    def publish(self, positions: list[float]) -> None:
+    def publish(self, positions: list[float]):
         """A busy head rejects new goals, so the running goal is cancelled (and held) first."""
         with self._lock:
             client, previous = self._client, self._goal
@@ -86,6 +86,22 @@ class HeadBridge(Node):
             raise HeadError("head_busy", "头部运动被拒绝")
         with self._lock:
             self._goal = handle
+        from concurrent.futures import Future
+        completion = Future()
+
+        def finished(response):
+            try:
+                wrapped = response.result()
+                error = wrapped.result.error
+                state = "succeeded" if wrapped.status == 4 and error.code == 0 else (
+                    "cancelled" if wrapped.status == 5 else "failed")
+                completion.set_result({"state": state, "message": error.message or {
+                    "succeeded": "头部执行完成", "cancelled": "头部执行已取消",
+                    "failed": "头部执行失败"}[state]})
+            except Exception as exc:
+                completion.set_exception(exc)
+        handle.get_result_async().add_done_callback(finished)
+        return completion
 
     def _capabilities(self, message: String) -> None:
         try:

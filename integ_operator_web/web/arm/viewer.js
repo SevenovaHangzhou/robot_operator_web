@@ -28,13 +28,17 @@ export class ArmViewer {
     this.needsDraw = true;
     this.controls.addEventListener('change', () => { this.needsDraw = true; });
     this.tcp = new TcpOverlay(this.scene, () => { this.needsDraw = true; });
-    this.scene.add(new THREE.HemisphereLight(0xcfd8e3, 0x0b0d10, 1.6));
+    this.scene.add(new THREE.HemisphereLight(0xd8d3f5, 0x101323, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 1.8);
     key.position.set(2.5, -2.5, 4);
     this.scene.add(key);
     const rim = new THREE.DirectionalLight(0x7cc4ff, 1.4);
     rim.position.set(-3, 3, 1.5);
     this.scene.add(rim);
+    // Violet fill and blue rim reflect the original console palette on the metal.
+    const fill = new THREE.DirectionalLight(0xa99bff, 1.15);
+    fill.position.set(3, 2, 2);
+    this.scene.add(fill);
     this.scene.add(floorRings());
     this.scene.add(new THREE.AxesHelper(0.15));
     this.measured = null;
@@ -46,6 +50,10 @@ export class ArmViewer {
       this.controls.update();
       if (!document.hidden && this.needsDraw && time-lastDraw >= 50) {
         this.renderer.render(this.scene, this.camera);
+        if (this.loadingStarted != null && this.measured) {
+          this.metrics = {...this.measured.userData.loading, first_frame_ms: performance.now() - this.loadingStarted};
+          this.loadingStarted = null;
+        }
         this.needsDraw = false; lastDraw = time;
       }
       requestAnimationFrame(loop);
@@ -62,9 +70,10 @@ export class ArmViewer {
     this.needsDraw = true;
   }
 
-  async load(urdf, armLinks = []) {
+  async load(urdf, armLinks = [], onProgress) {
+    const started = performance.now();
     const keep = new Set(armLinks);
-    const measured = await parseRobot(new URDFLoader(new THREE.LoadingManager()), urdf);
+    const measured = await parseRobot(new URDFLoader(new THREE.LoadingManager()), urdf, 2, onProgress);
     // URDFRobot.clone rebuilds the joint/link maps, while THREE.Mesh.clone shares
     // geometry. Targets can move independently without decoding a second robot.
     const ghost = measured.clone();
@@ -88,6 +97,7 @@ export class ArmViewer {
     }
     disposeRobots([this.measured, this.ghost]);
     this.measured = measured;
+    this.loadingStarted = started;
     this.ghost = ghost;
     this.scene.add(measured, ghost);
     this.frame(measured);

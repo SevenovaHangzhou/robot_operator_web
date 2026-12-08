@@ -100,7 +100,8 @@ def test_page_requires_login_then_moves_holds_and_stops_on_disconnect(tmp_path):
 
     run(app, scenario)
     assert sent == [[0.2, 0.1], [0.1, -0.2], [0.1, -0.2]]  # move, hold, hold on disconnect
-    actions = [(e["action"], e["ok"]) for e in map(json.loads, path.read_text().splitlines())]
+    actions = [(e["action"], e["ok"]) for e in map(json.loads, path.read_text().splitlines())
+               if e.get("phase") != "requested"]
     assert actions == [
         ("head_move", False),
         ("head_acquire", True),

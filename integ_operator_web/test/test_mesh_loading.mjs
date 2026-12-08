@@ -27,3 +27,18 @@ test('meshless models resolve and shared GPU resources are disposed once',async(
   const copy={traverse(callback){callback({geometry,material});}};
   disposeRobots([copy,copy]);assert.equal(geometries,1);assert.equal(materials,1);
 });
+
+test('progress reports the whole model count and finishes at the total', async () => {
+  const events = [];
+  const loader = {
+    parse() {
+      for (let i=0;i<5;i++) this.loadMeshCb(String(i), null, null, () => {});
+      return {traverse(){}};
+    },
+    defaultMeshLoader(path, manager, material, done) { setTimeout(() => done({}), 1); },
+  };
+  await parseRobot(loader, 'model', 2, (loaded,total) => events.push([loaded,total]));
+  assert.deepEqual(events[0], [0,5]);
+  assert.deepEqual(events.at(-1), [5,5]);
+  assert.ok(events.every(([,total]) => total === 5));
+});

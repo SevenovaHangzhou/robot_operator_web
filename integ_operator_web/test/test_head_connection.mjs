@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, {afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {headControls} from '../web/head/app.js';
 
@@ -12,6 +12,12 @@ class Socket {
   closed(code) { this.readyState = 3; this.onclose?.({code}); }
   message(value) { this.onmessage?.({data: JSON.stringify(value)}); }
 }
+const intervals = [];
+const nativeInterval = globalThis.setInterval;
+globalThis.setInterval = (...args) => {
+  const timer = nativeInterval(...args); intervals.push(timer); return timer;
+};
+afterEach(() => { intervals.splice(0).forEach(clearInterval); });
 globalThis.WebSocket = Socket;
 globalThis.location = {protocol: 'http:', host: 'localhost:18110'};
 function setup() {
@@ -55,6 +61,6 @@ test('reconnection rejects old requests without replaying commands or resolving 
   controls.connect({replace: true});
   old.message({type: 'result', id: old.sent[0].id, ok: true});
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(node('result').textContent, '头部连接已断开');
+  assert.match(node('result').textContent, /连接中断.*没有自动重试/);
   assert.deepEqual(Socket.instances[1].sent, []);
 });

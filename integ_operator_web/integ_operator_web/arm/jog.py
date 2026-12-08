@@ -12,6 +12,7 @@ import time
 from aiohttp import web
 
 from .console_types import ConsoleError, STATE_STALE_S
+from ..runtime.services import bind
 from .page import ArmPage
 
 
@@ -113,6 +114,7 @@ class JogPage(ArmPage):
         self._sessions, self._operators = arm_page._sessions, arm_page._operators
         self._audit, self._status_period = arm_page._audit, arm_page._status_period
         self._sockets = set()
+        self._disconnect_tasks = set()
         self._web_dir = arm_page._web_dir.parent / 'jog'
         self.settings, self.exit_log = settings, exit_log
         self.runtime, self._runtime_key, self._failed_key = None, None, None
@@ -125,6 +127,8 @@ class JogPage(ArmPage):
         self._operators.register_page("jog", lambda: self.console.lease_holder)
 
     def add_routes(self, app):
+        self._endpoint = bind(app, "/OperatorJog", command=self._command,
+                              snapshot=self.console.status)
         app.router.add_get('/jog', self._index)
         app.router.add_get('/arm/cartesian', self._embedded_index)
         app.router.add_get('/api/jog/config', self._config)
@@ -134,6 +138,7 @@ class JogPage(ArmPage):
         app.router.add_get('/jog-mesh/{path:.+}', self.arm_page._view_mesh)
         app.router.add_get("/ws/jog", self._websocket)
         app.on_shutdown.append(self._on_shutdown)
+        app.on_cleanup.append(self._wait_disconnects)
 
     async def _on_shutdown(self, _app):
         if self._reach_task:
@@ -168,8 +173,9 @@ class JogPage(ArmPage):
         chain = self.runtime.observer.planner.chain
         from .model import load_arm_model
         shared = request.query.get('shared') == '1'
+        cache = self.arm_page._view_meshes
         view = None if shared else load_arm_model(model.source_xml, self.console.control.joint_names,
-                                                  mesh_prefix='/jog-mesh/')
+                                                  mesh_prefix=cache.prefix if cache else '/jog-mesh/')
         from hashlib import sha256
         display_xml = self.arm_page._view_text or model.source_xml
         compatible = self._shared_kinematics(display_xml)
@@ -366,7 +372,7 @@ class JogPage(ArmPage):
                     return
                 self.console.touch(connection)
                 await self._refresh_runtime()
-                entry.status, entry.received_at = self.console.status(connection), time.monotonic()
+                entry.status, entry.received_at = self._endpoint.snapshot(connection), time.monotonic()
                 entry.compatible = self.runtime is not None and not self._runtime_error
                 state = self._cartesian_status(entry)
                 await ws.send_json({'type': 'status', **entry.status, 'cartesian': state})
@@ -382,7 +388,7 @@ class JogPage(ArmPage):
 
     async def _rpc(self, connection, kind, body):
         try:
-            return await asyncio.to_thread(self._command, kind, connection, body) or {}
+            return await asyncio.to_thread(self._endpoint.command, kind, connection, body) or {}
         except ConsoleError as exc:
             from ..cartesian.errors import JogError
             raise JogError(exc.code, exc.message) from exc

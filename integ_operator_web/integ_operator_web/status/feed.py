@@ -28,6 +28,7 @@ JOINT_STATE_TOPIC = "/joint_states"
 BATTERY_TOPICS = ("/rt/battery/left/state", "/rt/battery/right/state")
 SONAR_TOPICS = tuple(f"/rt/ultrasonic/channel{index}/range" for index in range(1, 9))
 
+BATTERY_STALE_S = 15.0  # Hold the last valid battery reading across short query gaps.
 STALE_S = 3.0  # a topic silent for longer than this is shown as missing, not as its last value
 # Joint names come from the deployment (node parameters), never from this module: the machine
 # configuration owns them.
@@ -53,6 +54,7 @@ class Feed:
     sonar: list = field(default_factory=lambda: [None] * len(SONAR_TOPICS))
     diagnostics: Optional[Sample] = None
     readiness: Optional[Sample] = None
+    cpu_sampler: object = field(default_factory=lambda: CpuSampler())
 
     def set(self, name: str, value: object, index: Optional[int] = None) -> None:
         sample = Sample(value, self.clock())
@@ -86,12 +88,18 @@ def _levels(message: DiagnosticArray) -> list[dict]:
     rows = []
     for status in message.status:
         level = status.level if isinstance(status.level, int) else status.level[0]
+        values = {item.key: item.value for item in status.values}
+        message_text = status.message
+        if "ekf_filter_node" in status.name and any(
+            "all update variables are false" in value for value in values.values()
+        ):
+            message_text = "定位融合配置：已订阅的输入未启用任何融合量"
         rows.append(
             {
                 "name": status.name,
                 "level": LEVEL.get(level, str(level)),
-                "message": status.message,
-                "values": {item.key: item.value for item in status.values},
+                "message": message_text,
+                "values": values,
             }
         )
     return rows
@@ -142,20 +150,48 @@ def alarms(rows: list[dict], readiness: Optional[dict]) -> list[dict]:
     return sorted(entries, key=lambda entry: order[entry["level"]])
 
 
+class CpuSampler:
+    """Interval counters shared by all viewers of this feed; first sample is unknown."""
+
+    def __init__(self, clock=time.monotonic, reader=None, period=1.0):
+        self.clock, self.reader, self.period = clock, reader or _proc_stat, period
+        self.previous, self.at, self.cached = {}, None, None
+        self.lock = threading.Lock()
+
+    def sample(self):
+        with self.lock:
+            now = self.clock()
+            if self.cached is not None and now - self.at < self.period:
+                return self.cached
+            rows, total = self.reader()
+            current = {row['id']: row for row in rows}
+            if total is not None:
+                current['all'] = total
+            result = []
+            for key, row in current.items():
+                before = self.previous.get(key)
+                used = row['busy'] - before['busy'] if before else -1
+                ticks = row['total'] - before['total'] if before else 0
+                valid = ticks > 0 and 0 <= used <= ticks
+                result.append({'id': key, 'busy': used if valid else None,
+                               'total': ticks if valid else None,
+                               'usage_pct': round(100 * used / ticks, 1) if valid else None})
+            self.cached = {
+                'usage_pct': next((r['usage_pct'] for r in result if r['id'] == 'all'), None),
+                'cores': [r for r in result if r['id'] != 'all'],
+                'count': len(rows), 'isolated': _isolated_cores(),
+                'temperature_c': _cpu_temperature(),
+                'sample_period_s': None if self.at is None else round(now - self.at, 3),
+            }
+            self.previous, self.at = current, now
+            return self.cached
+
+
 def cpu() -> dict:
-    """Total and per-core utilisation from /proc/stat, plus isolated cores as the real-time set."""
-    cores, total = _proc_stat()
-    isolated = _isolated_cores()
-    return {
-        "usage_pct": total,
-        "cores": cores,
-        "isolated": isolated,
-        "temperature_c": _cpu_temperature(),
-        "count": len(cores),
-    }
+    return _CPU.sample()
 
 
-def _proc_stat() -> tuple[list[dict], Optional[float]]:
+def _proc_stat() -> tuple[list[dict], Optional[dict]]:
     rows = []
     total_used = total_all = 0
     try:
@@ -172,7 +208,10 @@ def _proc_stat() -> tuple[list[dict], Optional[float]]:
                 rows.append({"id": int(fields[0][3:]), "busy": busy, "total": sum(values)})
     except (OSError, ValueError):
         return [], None
-    return rows, (None if not total_all else round(100 * total_used / total_all, 1))
+    return rows, (None if not total_all else {'busy': total_used, 'total': total_all})
+
+
+_CPU = CpuSampler()
 
 
 def _isolated_cores() -> list[int]:
@@ -247,6 +286,9 @@ class FeedNode(Node):
         )
 
     def _battery(self, index: int, message: BatteryState) -> None:
+        # An unavailable sample must not erase or rejuvenate the last valid reading.
+        if not message.present:
+            return
         self._feed.set(
             "batteries",
             {
@@ -313,7 +355,7 @@ def document(
 
     batteries = []
     for sample in snapshot["batteries"]:
-        fresh = _fresh(sample, now)
+        fresh = sample is not None and now - sample.at <= BATTERY_STALE_S
         value = (sample.value if fresh else None) or {}
         batteries.append(
             {
@@ -344,12 +386,25 @@ def document(
         state = "fault"
     elif entries:
         state = "warn"
+    elif readiness is None or not _fresh(snapshot["diagnostics"], now):
+        state = "unknown"
     else:
         state = "ok"
 
     roles = {key: name for key, name in (roles or {}).items() if name}
+    def quality(sample, stale=STALE_S):
+        return {'state': 'missing' if sample is None else 'stale' if now - sample.at > stale else 'valid',
+                'age_s': _age(sample, now)}
+    sources = {name: quality(snapshot[name]) for name in ('joints', 'readiness', 'diagnostics', 'odometry')}
+    sources.update({f'battery{index + 1}': quality(sample, BATTERY_STALE_S)
+                    for index, sample in enumerate(snapshot['batteries'])})
+    sources.update({f'sonar{index + 1}': quality(sample) for index, sample in enumerate(snapshot['sonar'])})
+    mapping = {role: {'joint': roles.get(role), 'state': 'unconfigured' if role not in roles else
+                     'stale' if not joints_fresh else 'missing_joint' if roles[role] not in joints else 'valid'}
+               for role in ROLE_KEYS}
     return {
         "state": state,
+        "data_quality": {"sources": sources, "roles": mapping},
         "joints": {name: joints[name] for name in joints if _finite(joints[name])},
         "pose": {
             "updown_m": _role_value(joints, roles.get("updown")),
@@ -365,11 +420,13 @@ def document(
             "sonar": sonar,
             "odometry_age_s": _age(snapshot["odometry"], now),
         },
-        "cpu": cpu(),
+        "cpu": feed.cpu_sampler.sample(),
         "readiness": readiness,
         "alerts": entries,
         "ages": {
             "joints_s": _age(joints_sample, now),
+            "readiness_s": _age(readiness_sample, now),
+            "diagnostics_s": _age(snapshot['diagnostics'], now),
             "state_period_s": state_period_s,
         },
     }

@@ -1,12 +1,20 @@
 // Bound the simultaneous downloads/decodes and finish only after all mesh callbacks.
-export function parseRobot(loader, text, concurrency = 2) {
+export function parseRobot(loader, text, concurrency = 2, onProgress = () => {}) {
+  const started = performance.now();
   return new Promise((resolve, reject) => {
     let robot, parsing = true, pending = 0, active = 0, failure = null;
     const queue = [];
+    let total = 0, loaded = 0;
+    let parseMs = 0;
+    const progress = () => { if (!parsing) onProgress(loaded, total); };
     const settle = () => {
       if (parsing || pending) return;
       if (failure) { disposeRobots([robot]); reject(failure); }
-      else resolve(robot);
+      else {
+        robot.userData ||= {};
+        robot.userData.loading = {mesh_count: total, total_ms: performance.now() - started, urdf_parse_ms: parseMs};
+        resolve(robot);
+      }
     };
     const pump = () => {
       while (active < concurrency && queue.length) {
@@ -18,7 +26,8 @@ export function parseRobot(loader, text, concurrency = 2) {
           completed = true;
           if (error) failure ||= error;
           try { job.done(mesh, error); } catch (error) { failure ||= error; }
-          active--; pending--;
+          active--; pending--; loaded++;
+          progress();
           pump(); settle();
         };
         try { loader.defaultMeshLoader(job.path, job.manager, job.material, finish); }
@@ -26,12 +35,14 @@ export function parseRobot(loader, text, concurrency = 2) {
       }
     };
     loader.loadMeshCb = (path, manager, material, done) => {
-      pending++;
+      pending++; total++;
       queue.push({ path, manager, material, done });
       pump();
     };
     try { robot = loader.parse(text, ""); } catch (error) { failure = error; }
+    parseMs = performance.now() - started;
     parsing = false;
+    progress();
     settle();
   });
 }
