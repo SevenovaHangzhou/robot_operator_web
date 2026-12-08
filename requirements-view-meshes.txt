@@ -1,0 +1,4 @@
+# Offline display-cache generation only; not a robot control dependency.
+numpy>=1.21,<3
+trimesh==4.12.2
+fast-simplification==0.1.12

@@ -22,6 +22,12 @@ if [[ ! -x "${executable}" ]]; then
     git -C "${release}/src/robot_operator_web" checkout --quiet --detach "${commit}"
   fi
   vcs import "${release}/src" < "${release}/src/robot_operator_web/deps.repos"
+  mkdir -p "${release}/runtime-src"
+  vcs import "${release}/runtime-src" < "${release}/src/robot_operator_web/runtime.repos"
+  python3 "${release}/src/robot_operator_web/tools/build_yomk.py" \
+    --source "${release}/runtime-src/yomk_server_py" \
+    --build "${release}/runtime-build" --prefix "${release}/runtime"
+  touch "${release}/runtime-src/COLCON_IGNORE" "${release}/runtime-build/COLCON_IGNORE" "${release}/runtime/COLCON_IGNORE"
   (
     cd "${release}"
     set +u
@@ -30,6 +36,7 @@ if [[ ! -x "${executable}" ]]; then
     # shellcheck source=/dev/null
     source "${driver_setup}"
     set -u
+    export CMAKE_PREFIX_PATH="${release}/runtime:${CMAKE_PREFIX_PATH:-}"
     colcon build --merge-install --packages-up-to integ_operator_web --event-handlers console_cohesion+
   )
 fi

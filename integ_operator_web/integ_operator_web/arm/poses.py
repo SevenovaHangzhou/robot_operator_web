@@ -13,7 +13,7 @@ from typing import Mapping, Sequence
 
 MAX_NAME_LENGTH = 32
 MAX_POSES = 200
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class PoseError(ValueError):
@@ -34,14 +34,15 @@ def check_name(name: object) -> str:
 class PoseStore:
     """Poses keyed by name; each pose stores every controlled joint in radians."""
 
-    def __init__(self, path: Path, joints: Sequence[str]) -> None:
+    def __init__(self, path: Path, joints: Sequence[str], identity=None) -> None:
         self._path = Path(path)
         self._joints = tuple(joints)
         self._lock = threading.Lock()
         self._poses: dict[str, dict] = {}
+        self.identity = identity
         if self._path.exists():
             document = json.loads(self._path.read_text(encoding="utf-8"))
-            if document.get("schema_version") != SCHEMA_VERSION:
+            if document.get("schema_version") not in (1, SCHEMA_VERSION):
                 raise PoseError(f"unsupported pose file: {self._path}")
             for name, pose in document.get("poses", {}).items():
                 # Poses of another joint set (e.g. a different scope) are kept but not offered.
@@ -57,17 +58,21 @@ class PoseStore:
     def list(self) -> list[dict]:
         with self._lock:
             return [
-                {"name": name, "joints": dict(pose["joints"]), "saved_at": pose.get("saved_at")}
+                {"name": name, "joints": dict(pose["joints"]), "saved_at": pose.get("saved_at"),
+                 "compatible": self.identity is None or pose.get('identity') == self.identity,
+                 "identity": pose.get('identity')}
                 for name, pose in sorted(self._poses.items(), key=lambda item: item[0])
                 if self._usable(pose)
             ]
 
-    def get(self, name: str) -> tuple[float, ...]:
+    def get(self, name: str, *, allow_unreviewed=False) -> tuple[float, ...]:
         name = check_name(name)
         with self._lock:
             pose = self._poses.get(name)
             if pose is None or not self._usable(pose):
                 raise PoseError(f"没有可用的位姿：{name}")
+            if not allow_unreviewed and self.identity is not None and pose.get('identity') != self.identity:
+                raise PoseError(f"位姿「{name}」未绑定当前机器/模型，请先核对并确认兼容性")
             return tuple(float(pose["joints"][joint]) for joint in self._joints)
 
     def save(self, name: str, positions: Sequence[float], *, overwrite: bool = False) -> None:
@@ -83,7 +88,19 @@ class PoseStore:
             poses[name] = {
                 "joints": {joint: float(value) for joint, value in zip(self._joints, positions)},
                 "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "identity": self.identity,
             }
+            self._write(poses)
+            self._poses = poses
+
+    def review(self, name: str) -> None:
+        name = check_name(name)
+        with self._lock:
+            pose = self._poses.get(name)
+            if pose is None or not self._usable(pose):
+                raise PoseError(f"没有可用的位姿：{name}")
+            poses = dict(self._poses)
+            poses[name] = {**pose, 'identity': self.identity}
             self._write(poses)
             self._poses = poses
 
@@ -98,6 +115,15 @@ class PoseStore:
 
     def _write(self, poses: Mapping[str, dict]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        if self._path.exists():
+            original = self._path.read_bytes()
+            if json.loads(original).get('schema_version') == 1:
+                backup = self._path.with_name(self._path.name + '.schema1.bak')
+                try:
+                    with backup.open('xb') as stream:
+                        stream.write(original)
+                except FileExistsError:
+                    pass
         text = json.dumps(
             {"schema_version": SCHEMA_VERSION, "poses": poses}, ensure_ascii=False, indent=2
         )

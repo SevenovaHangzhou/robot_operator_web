@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {ReceivedSequences} from '../web/arm/received-sequences.mjs';
+import {ReceivedSequences, receivedSequencesUI} from '../web/arm/received-sequences.mjs';
 let now=100, calls=[], row={package_id:'pkg',sha256:'hash',preset_id:'batch',total:2,expires_at:200,revoked:false,attempt:null};
 const steps=[{name:'a',gear:'slow',dwell_s:2},{name:'b',gear:'slow',dwell_s:8}];
 const m=new ReceivedSequences(async url=>{
@@ -19,3 +19,24 @@ row.attempt=null;now=201;await m.refresh();assert.throws(()=>m.command(),/过期
 now=100;m.clear();assert.equal(m.loaded,null);
 m.read=async()=>{throw Error('network');};await assert.rejects(m.refresh());assert.match(m.reason(row),/未更新/);
 console.log('Received sequence catalog/load/expiry/revoke/retry tests passed; no motion calls');
+
+// Refreshing an unrelated inbox must preserve the operator's active draft inputs.
+const elements = new Map();
+const element = () => ({value: '', addEventListener() {}, replaceChildren() {}});
+globalThis.document = {getElementById(id) {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+}, createElement: element};
+globalThis.window = {addEventListener() {}};
+const originalInterval = globalThis.setInterval;
+globalThis.setInterval = () => 1;
+let renders = 0;
+try {
+  const ui = receivedSequencesUI({state: {status: {}}, render: () => renders++, toast() {},
+    read: async () => ({packages: [], capabilities: {execution_enabled: false}})});
+  await new Promise(setImmediate);
+  await ui.refresh();
+  ui.model.read = async () => { throw Error('offline'); };
+  await ui.refresh();
+  assert.equal(renders, 0);
+} finally { globalThis.setInterval = originalInterval; }

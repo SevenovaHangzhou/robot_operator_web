@@ -1,8 +1,8 @@
 /* Chassis page. Shared tokens, surfaces, header, controls and login: common/base.css. */
 
 /* Drive colour: lavender in the leisure gear, orange in the sport gear. Safety colours never change. */
-body { --drive: var(--lav); --drive-glow: rgba(169,155,255,.5); --drive-hi: #e4dfff; }
-body.sport { --drive: var(--orange); --drive-glow: rgba(255,166,61,.55); --drive-hi: #ffe2bd; }
+body { --drive: var(--lav); --drive-glow: rgba(169,155,255,.18); --drive-hi: #e4dfff; }
+body.sport { --drive: var(--orange); --drive-glow: rgba(232,186,118,.18); --drive-hi: #ffe2bd; }
 
 .drive-layout { flex: 1; min-height: 0; padding: 16px 18px 18px; display: grid; grid-template-columns: minmax(0, 1fr) 500px; gap: 16px; }
 .side { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
@@ -36,7 +36,7 @@ kbd { display: inline-grid; place-items: center; min-width: 30px; height: 30px; 
   background: conic-gradient(from 0deg, transparent 0deg, var(--drive) 70deg, transparent 140deg, transparent 180deg, var(--drive) 250deg, transparent 320deg);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px)); }
-body.sport .stick::after { opacity: .8; animation: spin 3.2s linear infinite; }
+body.sport .stick::after { opacity: .4; }
 body.sport .stick.disabled::after { opacity: .2; animation-play-state: paused; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

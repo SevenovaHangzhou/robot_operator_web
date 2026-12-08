@@ -25,6 +25,7 @@ class Gear:
     name: str
     label: str
     limits: Limits  # rad units
+    prismatic_limits: Optional[Limits] = None  # explicit m units for moving linear axes
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,9 @@ def config_from_mapping(document: Mapping) -> ConsoleConfig:
                 radians(float(item["acceleration_deg_s2"])),
                 radians(float(item["jerk_deg_s3"])),
             ),
+            Limits(*(float(item[key]) for key in
+                     ("velocity_m_s", "acceleration_m_s2", "jerk_m_s3")))
+            if any(key in item for key in ("velocity_m_s", "acceleration_m_s2", "jerk_m_s3")) else None,
         )
         for name, item in document["gears"].items()
     )
@@ -122,6 +126,8 @@ class _Execution:
         return max(now - self.started - self.time_offset, 0.0)
 
     label: str = ""
+    operation: object = None
+    interrupted: tuple = ()
 
 
 @dataclass

@@ -3,8 +3,11 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import URDFLoader from "./vendor/URDFLoader.js";
+import { parseRobot, disposeRobots } from "../mesh_loading.mjs";
+import { TcpOverlay } from "../tcp-overlay.mjs";
 
-THREE.Cache.enabled = true; // both copies share one download per mesh
+// Geometry is shared by the measured/target copies; do not retain raw STL buffers.
+THREE.Cache.enabled = false;
 
 // Same body material and lighting as the status page's whole-robot view.
 const MEASURED = { color: 0x7a8696, metalness: 0.4, roughness: 0.45 };
@@ -22,22 +25,37 @@ export class ArmViewer {
     this.camera.position.set(1.4, -1.6, 1.1);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.scene.add(new THREE.HemisphereLight(0xcfd8e3, 0x0b0d10, 1.6));
+    this.needsDraw = true;
+    this.controls.addEventListener('change', () => { this.needsDraw = true; });
+    this.tcp = new TcpOverlay(this.scene, () => { this.needsDraw = true; });
+    this.scene.add(new THREE.HemisphereLight(0xd8d3f5, 0x101323, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 1.8);
     key.position.set(2.5, -2.5, 4);
     this.scene.add(key);
     const rim = new THREE.DirectionalLight(0x7cc4ff, 1.4);
     rim.position.set(-3, 3, 1.5);
     this.scene.add(rim);
+    // Violet fill and blue rim reflect the original console palette on the metal.
+    const fill = new THREE.DirectionalLight(0xa99bff, 1.15);
+    fill.position.set(3, 2, 2);
+    this.scene.add(fill);
     this.scene.add(floorRings());
     this.scene.add(new THREE.AxesHelper(0.15));
     this.measured = null;
     this.ghost = null;
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
-    const loop = () => {
+    let lastDraw = -Infinity;
+    const loop = (time) => {
       this.controls.update();
-      this.renderer.render(this.scene, this.camera);
+      if (!document.hidden && this.needsDraw && time-lastDraw >= 50) {
+        this.renderer.render(this.scene, this.camera);
+        if (this.loadingStarted != null && this.measured) {
+          this.metrics = {...this.measured.userData.loading, first_frame_ms: performance.now() - this.loadingStarted};
+          this.loadingStarted = null;
+        }
+        this.needsDraw = false; lastDraw = time;
+      }
       requestAnimationFrame(loop);
     };
     loop();
@@ -49,17 +67,24 @@ export class ArmViewer {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.needsDraw = true;
   }
 
-  async load(urdf, armLinks = []) {
-    // The ghost only needs the arm: skip the other meshes there (they are tens of MB).
+  async load(urdf, armLinks = [], onProgress) {
+    const started = performance.now();
     const keep = new Set(armLinks);
-    const armMeshes = keep.size ? meshesOf(urdf, keep) : null;
-    // Frame again once every mesh is in: the first frame may come before large meshes load.
-    const [measured, ghost] = await Promise.all([
-      parse(urdf, MEASURED, null, (robot) => this.frame(robot)),
-      parse(urdf, GHOST, armMeshes),
-    ]);
+    const measured = await parseRobot(new URDFLoader(new THREE.LoadingManager()), urdf, 2, onProgress);
+    // URDFRobot.clone rebuilds the joint/link maps, while THREE.Mesh.clone shares
+    // geometry. Targets can move independently without decoding a second robot.
+    const ghost = measured.clone();
+    const measuredMaterial = new THREE.MeshStandardMaterial(MEASURED);
+    const ghostMaterial = new THREE.MeshStandardMaterial(GHOST);
+    const replaced = new Set();
+    measured.traverse((child) => {
+      if (child.isMesh) { for (const material of [child.material].flat()) replaced.add(material); child.material = measuredMaterial; }
+    });
+    ghost.traverse((child) => { if (child.isMesh) child.material = ghostMaterial; });
+    for (const material of replaced) material?.dispose();
     if (keep.size) {
       ghost.traverse((child) => {
         if (child.isURDFVisual && !(child.parent && keep.has(child.parent.urdfName))) {
@@ -70,10 +95,14 @@ export class ArmViewer {
     for (const previous of [this.measured, this.ghost]) {
       if (previous) this.scene.remove(previous);
     }
+    disposeRobots([this.measured, this.ghost]);
     this.measured = measured;
+    this.loadingStarted = started;
     this.ghost = ghost;
     this.scene.add(measured, ghost);
     this.frame(measured);
+    this.tcp.setReach(null);
+    this.needsDraw = true;
   }
 
   frame(robot) {
@@ -90,14 +119,30 @@ export class ArmViewer {
     this.camera.near = distance / 100;
     this.camera.far = distance * 20;
     this.camera.updateProjectionMatrix();
+    this.needsDraw = true;
   }
 
-  setMeasured(values) { apply(this.measured, values); }
+  setMeasured(values) { apply(this.measured, values); this.needsDraw = true; }
+
+  setCartesianMode(enabled) {
+    this.cartesianMode = enabled; this.tcp.setEnabled(enabled);
+    if (this.ghost) this.ghost.visible = !enabled;
+    this.needsDraw = true;
+  }
+
+  updateCartesian(state) {
+    const values = Object.fromEntries((state.model_joint_names || state.joint_names)
+      .map((name, i) => [name, (state.model_q_rad || state.q_rad)[i]]));
+    this.setMeasured(values); this.tcp.update(this.measured, state);
+    this.renderer.domElement.dataset.activeArm = state.selected_arm;
+    this.renderer.domElement.dataset.activeTip = state.tip;
+  }
 
   setGhost(values, visible) {
     if (!this.ghost) return;
-    this.ghost.visible = visible;
+    this.ghost.visible = visible && !this.cartesianMode;
     if (visible) apply(this.ghost, values);
+    this.needsDraw = true;
   }
 }
 
@@ -106,48 +151,6 @@ function apply(robot, values) {
   for (const [name, value] of Object.entries(values)) {
     if (Number.isFinite(value) && robot.joints[name]) robot.joints[name].setJointValue(value);
   }
-}
-
-function meshesOf(urdf, links) {
-  const xml = new DOMParser().parseFromString(urdf, "text/xml");
-  const files = new Set();
-  for (const link of xml.querySelectorAll("robot > link")) {
-    if (!links.has(link.getAttribute("name"))) continue;
-    for (const mesh of link.querySelectorAll("visual mesh")) files.add(mesh.getAttribute("filename"));
-  }
-  return files;
-}
-
-function parse(urdf, style, onlyMeshes, onAllLoaded = null) {
-  return new Promise((resolve) => {
-    const manager = new THREE.LoadingManager();
-    const loader = new URDFLoader(manager);
-    if (onlyMeshes) {
-      loader.loadMeshCb = (path, meshManager, material, done) => {
-        if (!onlyMeshes.has(path)) {
-          done(null); // not part of the ghost
-          return;
-        }
-        loader.defaultMeshLoader(path, meshManager, material, done);
-      };
-    }
-    const material = new THREE.MeshStandardMaterial(style);
-    let robot = null;
-    let settled = false;
-    const finish = () => {
-      // One material per copy, for meshes and URDF primitives alike.
-      robot.traverse((child) => { if (child.isMesh) child.material = material; });
-      if (!settled) resolve(robot);
-      settled = true;
-    };
-    manager.onLoad = () => {
-      finish();
-      if (onAllLoaded) onAllLoaded(robot);
-    };
-    robot = loader.parse(urdf, "");
-    // A model without mesh files never triggers onLoad.
-    setTimeout(finish, 4000);
-  });
 }
 
 // Floor rings and cross of the status page's view (same radii and colours).

@@ -304,6 +304,7 @@ def test_audit_log_records_commands_without_secrets(setup, tmp_path):
 
     run(app, scenario)
     entries = [json.loads(line) for line in path.read_text().splitlines()]
+    entries = [entry for entry in entries if entry.get("phase") != "requested"]
     assert [(e["action"], e["ok"]) for e in entries] == [
         ("stop", True),
         ("acquire", True),
@@ -548,5 +549,57 @@ def test_mode_wait_does_not_block_stop_release_or_disconnect(setup, cancel):
                 break
             await asyncio.sleep(.005)
         assert not console._mode_busy and not driver.sent
+
+    run(app, scenario)
+
+
+def test_request_cancellation_cannot_cancel_queued_disconnect(setup, monkeypatch):
+    """aiohttp may cancel the handler while disconnect waits for a worker thread."""
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    console, _, _ = setup
+    console.release('s1')
+    handlers = []
+    original = ArmPage._websocket
+
+    async def websocket(page, request):
+        handlers.append(asyncio.current_task())
+        return await original(page, request)
+
+    monkeypatch.setattr(ArmPage, '_websocket', websocket)
+    app, _ = build(console)
+
+    async def scenario(client):
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        await login(client)
+        ws, _ = await connect(client)
+        assert (await command(ws, 'acquire'))['ok']
+        gate = threading.Event()
+        blocker = loop.run_in_executor(None, gate.wait, 3)
+        queued = asyncio.Event()
+        run_in_executor = loop.run_in_executor
+
+        def submit(executor, callback, *args):
+            future = run_in_executor(executor, callback, *args)
+            if callback == console.disconnect:
+                queued.set()
+            return future
+
+        monkeypatch.setattr(loop, 'run_in_executor', submit)
+        try:
+            await ws.close()
+            await asyncio.wait_for(queued.wait(), 2)
+            handlers[0].cancel()
+            await asyncio.sleep(0)
+        finally:
+            gate.set()
+            await blocker
+        for _ in range(100):
+            if console.authority.owner() is None:
+                break
+            await asyncio.sleep(.01)
+        assert console.authority.owner() is None
 
     run(app, scenario)

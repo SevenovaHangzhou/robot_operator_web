@@ -110,6 +110,40 @@ def test_current_mode_does_not_call_the_service_again(setup):
     assert not io.calls and len(driver.sent) == 1
 
 
+def test_manual_selection_after_acquire_never_sends_motion(setup):
+    c, driver, _, io = arm_rig(setup, "jtc")
+    c.modes.switch_manual("s1", "rolling")
+    assert io.calls == ["rolling"] and not driver.sent
+    assert c.modes.status()["current"] == "rolling"
+    io.feed()
+    c.poll_authority()
+    assert c.authority.poll()["phase"] == "leased"
+    c.modes.switch_manual("s1", "jtc")
+    assert io.calls == ["rolling", "jtc"] and not driver.sent
+
+
+def test_manual_selection_leaves_enable_admission_to_mode_service(setup):
+    c, driver, _, io = arm_rig(setup, "jtc")
+    c.robot.enable_state = "IDLE"
+    calls = []
+    def reject(target):
+        calls.append(target)
+        raise ModeError("mode_rejected", "not_enabled")
+    c.modes.switch = reject
+    with pytest.raises(ModeError, match="not_enabled"):
+        c.modes.switch_manual("s1", "rolling")
+    assert calls == ["rolling"] and not driver.sent
+    assert c.robot.enable_state == "IDLE"
+
+
+@pytest.mark.parametrize("owner,target", [("other", "rolling"), ("s1", "invalid")])
+def test_manual_selection_rejects_wrong_owner_or_mode(setup, owner, target):
+    c, driver, _, io = arm_rig(setup, "jtc")
+    with pytest.raises(ConsoleError):
+        c.modes.switch_manual(owner, target)
+    assert not io.calls and not driver.sent
+
+
 def test_new_mode_reservation_rearms_disconnect_stop_on_the_same_lease(setup):
     c, driver, _, io = arm_rig(setup)
     c._authority_stop_sent = c.authority.owner().generation

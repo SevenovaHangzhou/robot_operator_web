@@ -11,6 +11,7 @@ import math
 import threading
 import time
 from typing import Callable, Mapping, Optional
+from .execution import HeadExecution
 
 
 class HeadError(Exception):
@@ -45,6 +46,7 @@ class HeadConsole:
         self.enable_at = -math.inf
         self.target: Optional[dict[str, float]] = None
         self._holder: Optional[str] = None
+        self.execution = HeadExecution(clock)
 
     # ------------------------------------------------------------------ inputs
     def set_model(self, joints, limits: Mapping[str, tuple[float, float]]) -> None:
@@ -131,7 +133,7 @@ class HeadConsole:
                         f"[{math.degrees(lower):.1f}°, {math.degrees(upper):.1f}°]",
                     )
                 values.append(float(value))
-            self._publish(values)
+            self.execution.submit(self._publish, values, dict(zip(self.joints, values)), "move")
             self.target = dict(zip(self.joints, values))
             return {"target": self.target}
 
@@ -143,7 +145,7 @@ class HeadConsole:
             positions = self._fresh_positions()
             if positions is None:
                 raise HeadError("feedback_stale", "头部关节反馈超时，无法原地保持")
-            self._publish(positions)
+            self.execution.submit(self._publish, positions, dict(zip(self.joints, positions)), "hold")
             self.target = dict(zip(self.joints, positions))
             return {"target": self.target}
 
@@ -173,4 +175,5 @@ class HeadConsole:
                     "device_fault": self.device_fault,
                 },
                 "target": self.target,
+                "execution": self.execution.snapshot(),
             }

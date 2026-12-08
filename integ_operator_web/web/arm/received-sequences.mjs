@@ -74,7 +74,8 @@ export function receivedSequencesUI({state, render, toast, read = async path => 
       note.textContent = state.experimentPackage ? `已载入 ${state.experimentPackage.preset_id}；目标、速度和停留已冻结，核对后点击“播放收到的序列”。` :
         rows.length ? `已接收${rows.length}个动作包。选择后载入，仅准备列表，不运动。` : '暂无收到的动作序列；从18141执行区发送已审核批次。';
     } catch (error) { note.textContent = error.message; }
-    finally { busy = false; update(); render(); }
+    // Polling the inbox must not replace ordinary sequence inputs under the user's cursor.
+    finally { busy = false; update(); }
   }
   load.addEventListener('click', async () => {
     if (busy) return; busy = true; update();

@@ -2,14 +2,18 @@
 import { receivedSequencesUI } from "./received-sequences.mjs";
 import { ArmViewer } from "./viewer.js";
 import { CompletionSound } from "./completion-sound.mjs";
+import { controlHoldersText } from "../control-holders.js";
 import { VacuumControls } from "./vacuum-controls.mjs";
 import { VacuumPressure } from "./vacuum-pressure.mjs";
 import { headControls } from "../head/app.js";
+import {canSwitch} from '../jog/reach-state.mjs';
+import {ControllerMode} from './controller-mode.mjs';
+import {operationHistory} from '../operation-history.mjs';
+import {SequenceLibrary} from './sequence-library.mjs';
+import {waitingRequest, takeRequest, disconnectRequests, waitingText} from '../pending-request.mjs';
 
 const $ = (id) => document.getElementById(id);
-const jogUrl = new URL('/jog', location.href);
-jogUrl.port = '18131';
-$("jog-link").href = jogUrl.href;
+operationHistory(document.getElementById('joint-side'));
 const DEG = 180 / Math.PI;
 const unitFor = (joint) => joint.kind === "prismatic"
   ? { scale: 1000, unit: "mm", step: "1", changed: 0.5 }
@@ -28,10 +32,56 @@ const state = {
 };
 let viewer = null;
 let socket = null;
+let reconnectTimer = null;
+let infoRequest = 0;
 let nextRequest = 1;
 const pending = new Map(); // request id -> {resolve, reject}
 let loadedModelKey = null;
 let received = null;
+let sequenceLibrary = null;
+let loadedViewModelKey = null;
+let cartesianState = null;
+function controlMode(mode) {
+  if (!canSwitch({...state.status, pending: pending.size > 0}, cartesianState)) {
+    toast('请先停止运动、退出接管并释放当前控制权，再切换控制方式', true); return false;
+  }
+  if (!viewer?.measured) { toast('请等待整机模型加载完成', true); return false; }
+  const enabled = mode === 'cartesian';
+  document.body.dataset.controlMode = mode;
+  $('joint-side').hidden = enabled; $('cartesian-controls').hidden = !enabled;
+  $('mode-joints').setAttribute('aria-pressed', String(!enabled));
+  $('mode-cartesian').setAttribute('aria-pressed', String(enabled));
+  viewer.setCartesianMode(enabled);
+  if (enabled && !$('cartesian-controls').getAttribute('src')) $('cartesian-controls').src = '/arm/cartesian';
+  history.replaceState(null, '', enabled ? '#cartesian' : '#joints');
+  return true;
+}
+// The same-origin child contains controls only. The parent retains the canvas,
+// parsed robot, camera and GPU geometry across all mode switches.
+window.armCartesianHost = {
+  load: async info => {
+    if (!viewer?.measured || !info.shared_view_compatible || info.view_model_key !== loadedViewModelKey) {
+      throw new Error('共享显示模型与当前运动学不一致，请检查 18110 模型配置');
+    }
+  },
+  update: value => { if (document.body.dataset.controlMode === 'cartesian') viewer?.updateCartesian(value); },
+  report: value => { cartesianState = value; },
+  fit: selected => viewer?.frame(selected && cartesianState?.joint_names?.length
+    ? viewer.measured.joints[cartesianState.joint_names[0]] : viewer.measured),
+  focusTCP: () => viewer?.tcp.focus(viewer.camera, viewer.controls),
+  clear: () => viewer?.tcp.clear(),
+  setReach: value => viewer?.tcp.setReach(value),
+  invalidate: () => { viewer?.tcp.setEnabled(false); viewer?.tcp.setReach(null); },
+  activate: () => viewer?.tcp.setEnabled(document.body.dataset.controlMode === 'cartesian'),
+  active: () => document.body.dataset.controlMode === 'cartesian',
+  switchToJoints: () => controlMode('joints'),
+};
+$('mode-joints').addEventListener('click', () => controlMode('joints'));
+$('mode-cartesian').addEventListener('click', () => controlMode('cartesian'));
+$('jog-link').addEventListener('click', event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault(); controlMode('cartesian');
+});
 const completionAudio = new Audio('/static/arm/action-complete.mp3');
 completionAudio.preload = 'auto';
 const completionSound = new CompletionSound(completionAudio, (message) => toast(message, true));
@@ -42,6 +92,7 @@ const head = headControls(
   () => { $("login").hidden = false; },
   (positions) => viewer?.setMeasured(positions),
 );
+const controllerMode = new ControllerMode($('controller-mode'), body => post('/api/set_control_mode', body));
 document.addEventListener('click', () => completionSound.unlock(), { capture: true });
 document.addEventListener('keydown', () => completionSound.unlock(), { capture: true });
 
@@ -53,15 +104,15 @@ function post(path, body = {}) {
       return;
     }
     const id = nextRequest++;
-    pending.set(id, { resolve, reject });
+    waitingRequest(pending, id, resolve, reject, updateButtons);
     socket.send(JSON.stringify({ type: path.replace("/api/", ""), id, ...body }));
   });
 }
 
 function settle(result) {
-  const request = pending.get(result.id);
+  const request = takeRequest(pending, result.id);
   if (!request) return;
-  pending.delete(result.id);
+  updateButtons();
   if (result.ok) request.resolve(result);
   else request.reject(new Error(result.message || result.error || "操作失败"));
 }
@@ -97,53 +148,98 @@ async function guarded(action) {
 // ------------------------------------------------------------------ login
 $("login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const button = event.currentTarget.querySelector('button');
+  if (button.disabled) return;
+  button.disabled = true;
+  infoRequest++; // Ignore an unauthorized GET sent before this login.
   $("login-error").textContent = "";
   try {
-    await login($("token").value);
+    await login($("token").value.trim());
     $("token").value = "";
-    start();
+    $("login").hidden = true;
+    clearTimeout(reconnectTimer);
+    const previous = socket;
+    socket = null;
+    if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
+    disconnected();
+    head.connect({replace: true});
+    await start();
   } catch (error) {
+    $("login").hidden = false;
     $("login-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 });
 
+function disconnected() {
+  disconnectRequests(pending);
+  state.status = null;
+  controllerMode.update(null);
+  completionSound.reset();
+  vacuumControls.setAccess(null);
+  vacuumPressure.disconnect();
+  setChip("conn-chip", "连接中断", "bad");
+  $("enable-chip").textContent = "未连接";
+  document.body.dataset.state = "down";
+  updateButtons();
+}
+
 function openSocket() {
   if (socket && socket.readyState < WebSocket.CLOSING) return;
-  socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/arm`);
-  socket.onmessage = (event) => {
+  clearTimeout(reconnectTimer);
+  const current = socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/arm`);
+  current.onmessage = (event) => {
+    if (current !== socket) return;
     const data = JSON.parse(event.data);
     if (data.type === "status") {
       $("login").hidden = true;
       onStatus(data);
     } else if (data.type === "result") settle(data);
   };
-  socket.onclose = (event) => {
-    for (const request of pending.values()) request.reject(new Error("网页连接已断开"));
-    pending.clear();
-    completionSound.reset();
-    vacuumControls.setAccess(null);
-    vacuumPressure.disconnect();
-    setChip("conn-chip", "连接中断", "bad");
-    $("enable-chip").textContent = "未连接";
-    document.body.dataset.state = "down";
+  current.onclose = (event) => {
+    if (current !== socket) return;
+    disconnected();
     // 4401: no valid session cookie; the login form exchanges the token for one.
     if (event.code === 4401) $("login").hidden = false;
-    else setTimeout(openSocket, 1000);
+    else reconnectTimer = setTimeout(openSocket, 1000);
   };
 }
 
 async function start() {
+  if (location.hash === "#head-controls") $("head-controls").open = true;
   head.connect();
   vacuumControls.start();
   viewer = viewer || new ArmViewer($("viewer"));
-  if (await loadInfo()) openSocket();
+  openSocket();
+  await loadInfo();
+  if (location.hash === '#cartesian') controlMode('cartesian');
 }
 
 async function loadInfo() {
-  const response = await fetch("/api/arm/info");
+  const request = ++infoRequest;
+  let response;
+  try { response = await fetch("/api/arm/info"); }
+  catch {
+    if (request === infoRequest) {
+      $("model-msg").hidden = false;
+      $("model-msg").textContent = '模型信息连接中断，正在重新连接';
+      setTimeout(loadInfo, 2000);
+    }
+    return false;
+  }
+  if (request !== infoRequest) return false;
   if (response.status === 401) { $("login").hidden = false; return false; }
   const info = await response.json();
+  if (request !== infoRequest) return false;
+  if (response.ok) {
+    $("login").hidden = true;
+    head.connect();
+    openSocket(); // Authentication and live status do not wait for mesh loading.
+  }
   if (!response.ok || !info.urdf) {
+    $("model-msg").hidden = false;
+    $("model-msg").textContent = info.message || '等待控制模型与关节配置';
     setTimeout(loadInfo, 2000);
     return true;
   }
@@ -153,12 +249,22 @@ async function loadInfo() {
   buildJoints();
   renderPoses(info.poses);
   renderSequence();
+  sequenceLibrary.configure(info.pose_identity);
   const modelKey = info.urdf + JSON.stringify(info.arm_links || []);
   if (modelKey !== loadedModelKey) {
+    loadedViewModelKey = null;
     $("model-msg").textContent = "正在加载整车模型…";
     $("model-msg").hidden = false;
-    await viewer.load(info.urdf, info.arm_links || []);
+    try { await viewer.load(info.urdf, info.arm_links || [], (loaded, total) => {
+      $("model-msg").textContent = `整机网格 ${loaded} / ${total}`;
+    }); }
+    catch (error) {
+      $("model-msg").textContent = "三维模型加载失败，关节数值仍可使用";
+      console.error("Robot display failed", error);
+      return true;
+    }
     loadedModelKey = modelKey;
+    loadedViewModelKey = info.view_model_key;
     renderTargets();
   }
   $("model-msg").textContent = "模型已加载，等待关节数据";
@@ -376,6 +482,7 @@ $("pose-form").addEventListener("submit", async (event) => {
 });
 
 function renderPoses(poses) {
+  if (JSON.stringify(poses) === JSON.stringify(state.poses)) return;
   state.poses = poses;
   $("poses").replaceChildren(...poses.map((pose) => {
     const item = document.createElement("li");
@@ -387,6 +494,8 @@ function renderPoses(poses) {
     go.type = "button";
     go.className = "small primary motion";
     go.textContent = "到达";
+    go.dataset.incompatible = String(pose.compatible === false);
+    go.title = pose.compatible === false ? '请先核对该位姿与当前机器/模型的兼容性' : '';
     go.addEventListener("click", async () => {
       // Saved poses go straight to execution; the server keeps every motion check.
       Object.assign(state.target, pose.joints);
@@ -398,6 +507,7 @@ function renderPoses(poses) {
     add.type = "button";
     add.className = "small add";
     add.textContent = "+ 序列";
+    add.dataset.incompatible = String(pose.compatible === false);
     add.addEventListener("click", () => {
       if (state.experimentPackage) return toast("请先清空已载入动作包，再编辑普通序列", true);
       const dwell = defaultDwell();
@@ -416,15 +526,23 @@ function renderPoses(poses) {
       }
     });
     item.append(label, saved, go, add, remove);
+    if (pose.compatible === false) {
+      const review = document.createElement('button'); review.type = 'button'; review.className = 'small'; review.textContent = '核对模型';
+      review.addEventListener('click', async () => {
+        Object.assign(state.target, pose.joints); state.edited = true; renderTargets();
+        const values = state.info.joints.map(joint => {
+          const unit = unitFor(joint); return `${joint.name}: ${(pose.joints[joint.name] * unit.scale).toFixed(2)} ${unit.unit}`;
+        }).join('\n');
+        if (confirm(`确认位姿「${pose.name}」适用于当前机器、模型和标定？\n${values}\n确认只更新兼容性记录，不会运动。`)) {
+          await guarded(() => post('/api/review_pose', {name: pose.name}));
+        }
+      });
+      item.append(review);
+    }
     return item;
   }));
-  // Drop deleted poses from the sequence being edited.
-  const names = new Set(poses.map((pose) => pose.name));
-  const kept = state.experimentPackage ? state.sequence : state.sequence.filter((step) => names.has(step.name));
-  if (kept.length !== state.sequence.length) {
-    state.sequence = kept;
-    renderSequence();
-  }
+  // Keep invalid references visible so the operator can repair a draft.
+  if (state.info) renderSequence();
   updateButtons();
 }
 
@@ -434,7 +552,8 @@ function renderSequence() {
   $("sequence").replaceChildren(...steps.map((step, index) => {
     const item = document.createElement("li");
     const label = document.createElement("span");
-    label.textContent = step.name;
+    const pose = state.poses.find(pose => pose.name === step.name);
+    label.textContent = step.name + (!state.experimentPackage && (!pose || pose.compatible === false) ? ' · 位姿待核对' : '');
     label.className = "sequence-name";
     const speed = document.createElement("select");
     speed.setAttribute("aria-label", `第 ${index + 1} 段速度`);
@@ -446,7 +565,10 @@ function renderSequence() {
     }));
     speed.value = step.gear;
     speed.disabled = Boolean(running || state.experimentPackage);
-    speed.addEventListener("change", () => { step.gear = speed.value; });
+    speed.addEventListener("change", () => {
+      step.gear = speed.value; sequenceLibrary.persist();
+      $('sequence-preview-result').textContent = '草稿已更改，请重新预览。';
+    });
     const dwellLabel = document.createElement("label");
     dwellLabel.textContent = "停留 ";
     const dwell = document.createElement("input");
@@ -456,9 +578,16 @@ function renderSequence() {
     dwell.value = String(step.dwell_s);
     dwell.setAttribute("aria-label", `第 ${index + 1} 段停留秒数`);
     dwell.disabled = Boolean(running || state.experimentPackage);
+    dwell.addEventListener('input', () => {
+      const value = Number(dwell.value);
+      if (dwell.value.trim() && Number.isFinite(value) && value >= 0) {
+        step.dwell_s = value; sequenceLibrary.persist();
+        $('sequence-preview-result').textContent = '草稿已更改，请重新预览。';
+      }
+    });
     dwell.addEventListener("change", () => {
       const value = Number(dwell.value);
-      if (dwell.value.trim() && Number.isFinite(value) && value >= 0) step.dwell_s = value;
+      if (dwell.value.trim() && Number.isFinite(value) && value >= 0) { step.dwell_s = value; sequenceLibrary.persist(); }
       else { dwell.value = String(step.dwell_s); toast("停留时间必须为非负有限秒数", true); }
     });
     dwellLabel.append(dwell, " 秒");
@@ -477,6 +606,16 @@ function renderSequence() {
         renderSequence();
       });
       item.append(remove);
+      for (const [title, direction] of [['上移', -1], ['下移', 1], ['复制', 0]]) {
+        const action = document.createElement('button'); action.type = 'button'; action.className = 'small'; action.textContent = title;
+        action.disabled = direction === -1 && index === 0 || direction === 1 && index === steps.length - 1 || direction === 0 && steps.length >= 50;
+        action.addEventListener('click', () => {
+          if (direction) [state.sequence[index], state.sequence[index + direction]] = [state.sequence[index + direction], state.sequence[index]];
+          else state.sequence.splice(index + 1, 0, {...step});
+          renderSequence();
+        });
+        item.append(action);
+      }
     }
     return item;
   }));
@@ -485,7 +624,18 @@ function renderSequence() {
     ? `${running.dwelling ? `停留中 ${running.dwell_remaining_s.toFixed(1)}s` : "执行中"} ${Math.min(running.index + 1, running.total)} / ${running.total}`
     : steps.length ? `${steps.length} 个位姿` : "";
   updateButtons();
+  if (!running && !state.experimentPackage) sequenceLibrary?.persist();
 }
+
+async function previewSequence() {
+  const result = await post('/api/preview_sequence', {steps: state.sequence});
+  $('sequence-preview-result').textContent = result.steps.map((step, index) => step.valid
+    ? `${index + 1}. ${step.name}：运动约 ${step.motion_s.toFixed(1)} s，停留 ${step.dwell_s.toFixed(1)} s`
+    : `${index + 1}. ${step.name}：${step.message}`).join('\n') +
+    (result.valid ? `\n合计约 ${result.total_s.toFixed(1)} s（以执行结果为准）` : '\n请修正上述步骤后再执行');
+  return result;
+}
+$('sequence-preview').addEventListener('click', () => guarded(previewSequence));
 
 $("sequence-run").addEventListener("click", async () => {
   if (!state.sequence.length) return;
@@ -497,7 +647,13 @@ $("sequence-run").addEventListener("click", async () => {
       toast(result.reused ? "此包已有执行记录，未重复播放" : "已提交机器人本地执行");
       await received.refresh();
     });
-  } else await guarded(() => post("/api/run_sequence", { steps: state.sequence }));
+  } else await guarded(async () => {
+    const result = await previewSequence();
+    if (!result.valid) return;
+    if (confirm(`依次执行 ${state.sequence.length} 个位姿？预计 ${result.total_s.toFixed(1)} 秒（含停留）。\n请核对下方整段预览和现场空间。`)) {
+      return post('/api/run_sequence', {steps: state.sequence, preview_id: result.preview_id});
+    }
+  });
 });
 function defaultDwell() {
   const input = $("sequence-dwell");
@@ -528,7 +684,9 @@ $("lease-btn").addEventListener("click", () => {
 });
 
 $("enable-btn").addEventListener("click", async () => {
-  if (!confirm("确认使能左臂？使能后关节保持当前位置。")) return;
+  const scope = state.status?.scope || '运行栈未声明';
+  const joints = state.info?.joints.map(joint => joint.name).join('、') || '等待模型';
+  if (!confirm(`确认使能运行栈作用域「${scope}」？\n当前页面控制轴：${joints}\n统一使能服务的影响范围由运行栈配置决定。`)) return;
   const result = await guarded(() => post("/api/enable", { enabled: true }));
   if (result) toast("使能完成");
 });
@@ -550,6 +708,7 @@ function setChip(id, text, kind = "") {
 }
 
 function onStatus(status) {
+  controllerMode.update(status, {cartesian: cartesianState});
   vacuumPressure.update(status.vacuum_pressure);
   vacuumControls.setAccess(status);
   completionSound.update(status);
@@ -560,9 +719,8 @@ function onStatus(status) {
   state.status = status;
   if (sequenceChanged) renderSequence();
   if (status.poses) renderPoses(status.poses);
-  if (!state.info) return;
   // After a move (or stop) the sliders follow the measured pose again.
-  if ((!state.edited || wasMoving) && !status.moving) syncTargets();
+  if (state.info && (!state.edited || wasMoving) && !status.moving) syncTargets();
   setChip("conn-chip", status.feedback_fresh ? "反馈正常" : "反馈超时", status.feedback_fresh ? "ok" : "bad");
   const enable = status.enable;
   const enableText = { ENABLED: "已使能", IDLE: "未使能", DISCONNECTED: "使能管理未连接" }[enable.state]
@@ -577,13 +735,17 @@ function onStatus(status) {
     : mode && mode.current !== "unknown" ? `${modeName} 激活`
     : `${status.controller.name || "控制器"} ${status.controller.active ? "激活" : "未激活"}`);
   $("mock-chip").hidden = status.mock !== true;
+  const holderText = controlHoldersText(status.control_holders);
+  if ($("control-holders").textContent !== holderText) $("control-holders").textContent = holderText;
   const lease = { you: "释放控制权", other: "他人控制中", none: "获取控制权" }[status.lease];
   $("lease-btn").textContent = lease;
   $("lease-btn").className = status.lease === "you" ? "held" : status.lease === "other" ? "other" : "";
   if (viewer) viewer.setMeasured(status.positions);
-  renderTargets();
+  if (state.info) renderTargets();
   renderProgress(status.moving);
-  $("ready-msg").textContent = status.motion_ready ? "" : status.not_ready_reason;
+  const readiness = [status.lease === 'you' ? '持有控制权' : status.lease === 'other' ? '其他终端持有控制权' : '未获取控制权',
+    status.feedback_fresh ? '反馈有效' : '反馈过期', status.not_ready_reason].filter(Boolean);
+  $("ready-msg").textContent = readiness.join(' · ');
   $("result-msg").textContent = status.last_result;
   updateButtons();
 }
@@ -600,11 +762,12 @@ function renderProgress(moving) {
 }
 
 function updateButtons() {
+  sequenceLibrary?.update();
   const status = state.status;
   const mine = status && status.lease === "you";
   const moving = Boolean(status && (status.moving || status.control_mode?.switching));
   const busy = status && status.enable.busy;
-  const ready = status && status.motion_ready && mine && !moving;
+  const ready = status && status.motion_ready && mine && !moving && !pending.size;
   $("send-btn").disabled = !ready || !state.info;
   const sequencing = Boolean(status && status.sequence);
   $("stop-btn").disabled = !moving && !sequencing;
@@ -618,8 +781,9 @@ function updateButtons() {
   for (const row of $("joints").children) {
     for (const input of row.querySelectorAll("input")) input.disabled = moving;
   }
-  for (const button of $("poses").querySelectorAll("button.motion")) button.disabled = !ready || sequencing;
-  for (const button of $("poses").querySelectorAll("button.add")) button.disabled = sequencing || Boolean(state.experimentPackage);
+  for (const button of $("poses").querySelectorAll("button.motion")) button.disabled = !ready || sequencing || button.dataset.incompatible === 'true';
+  for (const button of $("poses").querySelectorAll("button.add")) button.disabled = sequencing || Boolean(state.experimentPackage) || button.dataset.incompatible === 'true';
+  $('sequence-preview').disabled = !state.info || !state.sequence.length || Boolean(state.experimentPackage) || sequencing || Boolean(pending.size);
   for (const button of $("poses").querySelectorAll("button:not(.motion):not(.add)")) button.disabled = !mine;
   $("sequence-run").disabled = !ready || sequencing || !state.sequence.length ||
     Boolean(state.experimentPackage && (!received || received.model.reason(received.model.rows.find(r => r.package_id === state.experimentPackage.package_id))));
@@ -629,6 +793,7 @@ function updateButtons() {
   $("sequence-apply").disabled = sequencing || !state.sequence.length || Boolean(state.experimentPackage);
   $("sequence-clear").disabled = sequencing || !state.sequence.length;
 }
+setInterval(() => { $('request-wait').textContent = waitingText(pending); }, 500);
 
 // Saved test presets: prepare the existing editor only. Execution stays manual.
 (async () => {
@@ -687,6 +852,11 @@ function updateButtons() {
 })().catch((error) => toast(`测试序列入口不可用：${error.message}`, true));
 
 received = receivedSequencesUI({state,render:() => state.info && renderSequence(),toast});
+sequenceLibrary = new SequenceLibrary($('sequence').parentNode, {
+  getSteps: () => state.sequence,
+  load: steps => { state.sequence = steps; renderSequence(); toast('已载入序列草稿，尚未执行'); },
+  locked: () => Boolean(state.status?.sequence || state.experimentPackage), toast,
+});
 
 // An existing session (e.g. from the chassis page) connects directly; otherwise 4401 shows login.
 start();

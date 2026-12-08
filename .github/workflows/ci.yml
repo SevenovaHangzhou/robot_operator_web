@@ -31,6 +31,15 @@ jobs:
         run: ruff check .
       - name: Received sequence UI tests
         run: node integ_operator_web/test/test_received_sequences.mjs
+      - name: Mesh loading tests
+        run: node --test integ_operator_web/test/test_mesh_loading.mjs
+      - name: Controller and sequence UI tests
+        run: node --test integ_operator_web/test/test_controller_mode.mjs integ_operator_web/test/test_sequence_library.mjs integ_operator_web/test/test_pending_request.mjs
+      - name: Chassis input lifecycle tests
+        run: node --test integ_operator_web/test/test_chassis_input_lifecycle.mjs
+      - name: Cartesian UI tests
+        run: |
+          for test in integ_operator_web/test/test_jog_*.mjs; do node "$test"; done
       - name: Shell scripts
         run: shellcheck deploy/*.sh
       - name: Repository tool tests
@@ -57,18 +66,28 @@ jobs:
       - name: Import pinned dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends python3-vcstool
+          apt-get install -y --no-install-recommends python3-vcstool python3-pip
           vcs import src < src/robot_operator_web/deps.repos
       - name: Install dependencies
         run: |
           rosdep update --rosdistro humble
           rosdep install --from-paths src --ignore-src -r -y --rosdistro humble
+      - name: Build pinned Yomk runtime
+        run: |
+          python3 -m pip install -r src/robot_operator_web/requirements-runtime.txt
+          mkdir -p runtime-src
+          vcs import runtime-src < src/robot_operator_web/runtime.repos
+          python3 src/robot_operator_web/tools/build_yomk.py --source runtime-src/yomk_server_py --build runtime-build --prefix /tmp/operator-yomk
+          touch runtime-src/COLCON_IGNORE
+          echo "CMAKE_PREFIX_PATH=/tmp/operator-yomk" >> "$GITHUB_ENV"
+          echo "PYTHONPATH=/tmp/operator-yomk/lib/python3.10/site-packages" >> "$GITHUB_ENV"
       - name: Build
         run: |
+          python3 -m pip install -r src/robot_operator_web/requirements-jog.txt
           source /opt/ros/humble/setup.bash
-          colcon build --packages-up-to integ_operator_web --event-handlers console_cohesion+
+          colcon build --packages-up-to robot_cartesian_motion --event-handlers console_cohesion+
       - name: Test
         run: |
           source /opt/ros/humble/setup.bash
-          colcon test --packages-select integ_operator_web --event-handlers console_cohesion+
+          colcon test --packages-select integ_operator_web robot_cartesian_motion --event-handlers console_cohesion+
           colcon test-result --verbose
