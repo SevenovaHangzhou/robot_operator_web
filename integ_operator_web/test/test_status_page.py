@@ -122,7 +122,7 @@ def test_without_readiness_and_diagnostics_nothing_is_reported_as_healthy_or_bro
     feed.readiness = None
     feed.diagnostics = None
     document = status_feed.document(feed, state_period_s=1.0, roles=ROLES, now=100.0)
-    assert document["state"] == "ok"
+    assert document["state"] == "unknown"
     assert document["readiness"] is None
     assert document["alerts"] == []
 

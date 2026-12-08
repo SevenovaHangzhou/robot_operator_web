@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 from typing import Iterable, Optional
+from functools import lru_cache
 
 SONAR_PREFIX = "ultrasonic_channel_"
 STEER_JOINTS = tuple(f"steer{index}_joint" for index in range(1, 5))
@@ -64,6 +65,12 @@ def frames(urdf_text: str) -> dict:
     return {"sonar": sonar, "wheels": wheels, "body": body}
 
 
+@lru_cache(maxsize=4)
+def _cached_geometry(path, modified_ns, size):
+    from pathlib import Path
+    return frames(Path(path).read_text(encoding="utf-8"))
+
+
 def parse(urdf_path: Optional[str]) -> dict:
     """`frames` for a model file; an unreadable or missing file yields the empty drawing."""
     if not urdf_path:
@@ -71,7 +78,9 @@ def parse(urdf_path: Optional[str]) -> dict:
     try:
         from pathlib import Path
 
-        return frames(Path(urdf_path).read_text(encoding="utf-8"))
+        path = Path(urdf_path)
+        stat = path.stat()
+        return _cached_geometry(str(path.resolve()), stat.st_mtime_ns, stat.st_size)
     except OSError:
         return {"sonar": [], "wheels": [], "body": None}
 

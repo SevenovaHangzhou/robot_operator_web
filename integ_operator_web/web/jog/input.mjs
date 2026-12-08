@@ -65,15 +65,50 @@ export class MotionFeedback {
 }
 
 export class JogInput {
-  constructor({step, stop, release = stop}) {
+  constructor({step, stop, release = stop, setTimer = (callback, delay) => setTimeout(callback, delay),
+    clearTimer = timer => clearTimeout(timer)}) {
     this.step = step; this.stop = stop; this.release = release;
+    this.setTimer = setTimer; this.clearTimer = clearTimer; this.pendingRelease = null;
     this.armed = false; this.busy = false; this.held = new Set();
   }
-  arm() { this.held.clear(); this.armed = true; }
+  arm() { this.clearRelease(); this.held.clear(); this.armed = true; }
   cancel(reason) {
+    this.clearRelease();
     const active = this.armed || this.held.size > 0;
     this.armed = false; this.held.clear();
     if (active) this.stop(reason);
+  }
+  clearRelease() {
+    const pending = this.pendingRelease;
+    if (pending) this.clearTimer(pending.timer);
+    this.pendingRelease = null;
+    return pending;
+  }
+  keyboardDown(code, options = {}) {
+    if (code === 'Escape') return this.down(code, options);
+    const pending = this.clearRelease();
+    if (pending) {
+      const gap = options.timeStamp - pending.timeStamp;
+      // X11/remote desktops can repeat keyup+keydown with repeat=false.
+      // Only an adjacent same-key pair belongs to the existing physical hold.
+      const repeatPair = code === pending.code && Number.isFinite(gap) && gap >= 0 && gap <= 2
+        && !options.editable && !options.modified;
+      if (!repeatPair) this.up(pending.code);
+    }
+    return this.down(code, options);
+  }
+  keyboardUp(code, {timeStamp} = {}) {
+    if (!this.held.has(code)) return false;
+    if (!Number.isFinite(timeStamp)) return this.up(code);
+    if (this.pendingRelease) return true; // Repeated keyup must not extend the stop deadline.
+    const pending = {code, timeStamp};
+    pending.timer = this.setTimer(() => {
+      if (this.pendingRelease !== pending) return;
+      this.pendingRelease = null;
+      this.up(code);
+    }, 8);
+    this.pendingRelease = pending;
+    return true;
   }
   down(code, {repeat = false, editable = false, modified = false} = {}) {
     if (code === 'Escape') { this.cancel('键盘停止'); return true; }
@@ -85,12 +120,13 @@ export class JogInput {
     return true;
   }
   resume() {
-    if (!this.armed || this.busy || this.held.size !== 1) return false;
+    if (!this.armed || this.busy || this.pendingRelease || this.held.size !== 1) return false;
     this.busy = true;
     this.step(KEY_DIRECTIONS[this.held.values().next().value]);
     return true;
   }
   up(code) {
+    if (this.pendingRelease?.code === code) this.clearRelease();
     if (!this.held.has(code)) return false;
     this.held.delete(code);
     // Every release invalidates the server epoch, including requests still planning.

@@ -15,7 +15,7 @@ let state = null, epoch = '', sequence = 0, heartbeatSequence = 0, connected = f
 let heartbeatBusy = false, stopping = false, localBusy = false, lastState = 0;
 let armGeneration = 0, notice = '';
 const pointerCodes = new Map();
-let modelView = null, modelTask = null, modelReady = false;
+let modelView = null, modelTask = null, modelReady = false, modelError = '', modelRetryAt = 0;
 let switchBusy = false;
 const motionFeedback = new MotionFeedback();
 const poseFeedback = new PoseFeedback();
@@ -254,7 +254,7 @@ function render() {
     : input.held.size ? '点动中 · 松开减速停止' : activePanel !== 'jog' ? '数值输入模式 · 点击执行，Esc 中止' : '已接管 · 按住单个方向键';
   const armingReason = state?.configuration_sync && state.configuration_sync.phase !== 'ready'
     ? state.configuration_sync.message : state?.arming_blockers?.join('；') ||
-      (!modelReady ? '等待完整机器人模型加载完成' : switchBusy ? '正在切换机械臂' : '等待状态确认');
+      (!modelReady ? modelError || '等待完整机器人模型加载完成' : switchBusy ? '正在切换机械臂' : '等待状态确认');
   $('arm').title = $('arm').disabled && !armed ? armingReason : '';
   if (mine && !armed && $('arm').disabled && !finiteBusy) {
     $('keyboard-status').textContent = `未接管 · ${armingReason}`;
@@ -334,7 +334,8 @@ async function poll() {
     }
     state = next; connected = true; lastState = performance.now();
     reachControls.update(next);
-    if (!modelTask && ['mock', 'real-observe', 'real-rolling'].includes(next.mode)) modelTask = loadModel();
+    if (!modelTask && !modelReady && performance.now() >= modelRetryAt &&
+        ['mock', 'real-observe', 'real-rolling'].includes(next.mode)) modelTask = loadModel();
     if (next.mode === 'unavailable') $('model-status').textContent = '实机模型等待运行服务接入';
     const simulation = next.publication?.backend === 'mujoco_ros_mock';
     const minkRolling = next.publication?.backend === 'mujoco_mink_rolling';
@@ -424,10 +425,14 @@ async function loadModel() {
     }
     if (state) modelView.update(state);
     if (state?.publication?.backend === 'mujoco_ros_mock') modelView.fit(true);
-    modelReady = true; render();
+    modelReady = true; modelError = ''; render();
   } catch (error) {
-    $('model-status').textContent = `模型加载失败：${error.message}`;
+    modelError = `模型校验失败：${error.message}`;
+    $('model-status').textContent = modelError;
     modelReady = false; render();
+  } finally {
+    // The parent keeps its model; retry the handshake after configuration or login recovers.
+    if (embedded) { modelTask = null; modelRetryAt = performance.now() + 5000; }
   }
 }
 $('view-arm').addEventListener('click', () => modelView?.fit());
@@ -569,13 +574,13 @@ window.addEventListener('keydown', event => {
   if (isRotation(KEY_DIRECTIONS[event.code]) && !state?.rotation_supported) return;
   if (!editable(event.target) && (event.code in KEY_DIRECTIONS || event.code === 'Escape')) traceInput('keydown', event);
   if (event.code in KEY_DIRECTIONS && editable(event.target)) render();
-  if (input.down(event.code, {repeat: event.repeat, editable: editable(event.target), modified: event.ctrlKey || event.altKey || event.metaKey})) {
+  if (input.keyboardDown(event.code, {repeat: event.repeat, timeStamp: event.timeStamp, editable: editable(event.target), modified: event.ctrlKey || event.altKey || event.metaKey})) {
     event.preventDefault(); render();
   }
 });
 window.addEventListener('keyup', event => {
   if (event.code in KEY_DIRECTIONS && (!editable(event.target) || input.held.has(event.code))) traceInput('keyup', event);
-  if (input.up(event.code)) { event.preventDefault(); render(); }
+  if (input.keyboardUp(event.code, {timeStamp: event.timeStamp})) { event.preventDefault(); render(); }
 });
 document.querySelectorAll('.dir').forEach(button => {
   button.addEventListener('pointerdown', event => {

@@ -58,7 +58,9 @@ class ArmModes:
                 or c._authority_unknown
             ):
                 raise ConsoleError("busy", "双臂已有运动或切换尚未结束")
-            if c.robot.enable_state != "ENABLED" or not c._fresh(c.robot.enable_at, STATE_STALE_S):
+            # Manual selection requests a controller mode, not motion or enable.
+            # The public mode service owns device-state admission and its error.
+            if not manual and (c.robot.enable_state != "ENABLED" or not c._fresh(c.robot.enable_at, STATE_STALE_S)):
                 raise ConsoleError("not_ready", "手臂未使能")
             c._measured()
             if not c.idle_probe(-float("inf")):

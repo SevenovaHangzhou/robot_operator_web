@@ -1,4 +1,4 @@
-// Existing 3D view of the whole robot (unchanged rendering; the canvas is transparent).
+// Whole-robot view with violet-blue lighting on a transparent canvas.
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import URDFLoader from "./vendor/URDFLoader.js";
@@ -17,18 +17,37 @@ export class Stage {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.enablePan = false;
-    this.scene.add(new THREE.HemisphereLight(0xcfd8e3, 0x0b0d10, 1.6));
+    this.scene.add(new THREE.HemisphereLight(0xd8d3f5, 0x101323, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 1.8);
     key.position.set(2.5, -2.5, 4);
     this.scene.add(key);
     const rim = new THREE.DirectionalLight(0x7cc4ff, 1.4);
     rim.position.set(-3, 3, 1.5);
     this.scene.add(rim);
+    // Violet fill and blue rim reflect the original console palette on the metal.
+    const fill = new THREE.DirectionalLight(0xa99bff, 1.15);
+    fill.position.set(3, 2, 2);
+    this.scene.add(fill);
     this.scene.add(floorRings());
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
-    const loop = () => { this.controls.update(); this.renderer.render(this.scene, this.camera); requestAnimationFrame(loop); };
-    loop();
+    this.controls.addEventListener('change', () => this.draw());
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.draw(); });
+    this.draw();
+  }
+  draw() {
+    if (this.drawPending || document.hidden) return;
+    this.drawPending = true;
+    requestAnimationFrame(() => {
+      this.drawPending = false;
+      if (document.hidden) return;
+      this.controls.update();
+      this.renderer.render(this.scene, this.camera);
+      if (this.loadingStarted != null && this.robot) {
+        this.metrics = {...this.robot.userData.loading, first_frame_ms: performance.now() - this.loadingStarted};
+        this.loadingStarted = null;
+      }
+    });
   }
   resize() {
     const { clientWidth: w, clientHeight: h } = this.host;
@@ -37,13 +56,15 @@ export class Stage {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     if (this.robot) this.frame();
+    this.draw();
   }
-  async load(url, meshPrefix) {
+  async load(url, meshPrefix, onProgress) {
+    const started = performance.now();
     const response = await fetch(url);
     if (!response.ok) throw new Error("model unavailable");
     const loader = new URDFLoader(new THREE.LoadingManager());
-    loader.packages = { robot_description: meshPrefix };
-    const robot = await parseRobot(loader, await response.text());
+    loader.packages = { robot_description: `${meshPrefix.replace(/\/$/, "")}/robot_description` };
+    const robot = await parseRobot(loader, await response.text(), 2, onProgress);
     if (this.robot) this.scene.remove(this.robot);
     disposeRobots([this.robot]);
     this.body = new THREE.MeshStandardMaterial({ color: 0x7a8696, metalness: 0.4, roughness: 0.45 });
@@ -57,6 +78,7 @@ export class Stage {
     });
     for (const material of replaced) material?.dispose();
     this.robot = robot;
+    this.loadingStarted = started;
     this.scene.add(robot);
     this.frame();
   }
@@ -64,17 +86,22 @@ export class Stage {
     const sphere = new THREE.Box3().setFromObject(this.robot).getBoundingSphere(new THREE.Sphere());
     const v = THREE.MathUtils.degToRad(this.camera.fov);
     const hz = 2 * Math.atan(Math.tan(v / 2) * this.camera.aspect);
-    const dist = (sphere.radius / Math.sin(Math.min(v, hz) / 2)) * 0.78;
+    const dist = (sphere.radius / Math.sin(Math.min(v, hz) / 2)) * 1.08;
     const dir = new THREE.Vector3(1, -0.35, 0.3).normalize();
     this.controls.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).addScaledVector(dir, dist);
     this.camera.near = dist / 100;
     this.camera.far = dist * 20;
     this.camera.updateProjectionMatrix();
+    this.draw();
   }
   set(values) {
     if (!this.robot) return;
-    for (const [n, v] of Object.entries(values)) this.robot.joints[n]?.setJointValue(v);
+    let changed = false;
+    for (const [n, v] of Object.entries(values)) {
+      if (Number.isFinite(v) && this.robot.joints[n]) changed = this.robot.joints[n].setJointValue(v) || changed;
+    }
+    if (changed) this.draw();
   }
 }
 

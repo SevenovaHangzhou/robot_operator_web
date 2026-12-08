@@ -32,10 +32,11 @@
       <button class="yaw-btn" data-yaw="-1" type="button" aria-label="顺时针旋转"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M34 15a13 13 0 1 0 3.5 13"/><path d="M34 6v9h-9"/></svg><span>E</span></button>
     </div>
     <div class="readout">
-      <div><span class="lbl">前进 vx</span><div class="big"><span id="rd-vx">0.000</span><small>m/s</small></div></div>
-      <div><span class="lbl">横移 vy</span><div class="big"><span id="rd-vy">0.000</span><small>m/s</small></div></div>
-      <div><span class="lbl">旋转 ω</span><div class="big"><span id="rd-wz">0.000</span><small>rad/s</small></div></div>
+      <div><span class="lbl">输出 vx</span><div class="big"><span id="rd-vx">0.000</span><small>m/s</small></div><small>实测 <span id="measured-vx">—</span> m/s</small></div>
+      <div><span class="lbl">输出 vy</span><div class="big"><span id="rd-vy">0.000</span><small>m/s</small></div><small>实测 <span id="measured-vy">—</span> m/s</small></div>
+      <div><span class="lbl">输出 ω</span><div class="big"><span id="rd-wz">0.000</span><small>rad/s</small></div><small>实测 <span id="measured-wz">—</span> rad/s</small></div>
     </div>
+    <p class="hint" id="measured-age">实测反馈未收到</p>
   </section>
 
   <div class="side">

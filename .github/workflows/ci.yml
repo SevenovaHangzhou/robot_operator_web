@@ -29,9 +29,11 @@ jobs:
         run: python3 -m pip install --no-cache-dir ruff==0.11.13 pyyaml
       - name: Ruff
         run: ruff check .
-      - name: Cartesian UI tests
-        run: |
-          node --test integ_operator_web/test/test_jog_*.mjs integ_operator_web/test/test_mesh_loading.mjs integ_operator_web/test/test_controller_mode.mjs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser module tests
+        run: node --test integ_operator_web/test/*.mjs
       - name: Shell scripts
         run: shellcheck deploy/*.sh
       - name: Repository tool tests
@@ -64,6 +66,15 @@ jobs:
         run: |
           rosdep update --rosdistro humble
           rosdep install --from-paths src --ignore-src -r -y --rosdistro humble
+      - name: Build pinned Yomk runtime
+        run: |
+          python3 -m pip install -r src/robot_operator_web/requirements-runtime.txt
+          mkdir -p runtime-src
+          vcs import runtime-src < src/robot_operator_web/runtime.repos
+          python3 src/robot_operator_web/tools/build_yomk.py --source runtime-src/yomk_server_py --build runtime-build --prefix /tmp/operator-yomk
+          touch runtime-src/COLCON_IGNORE
+          echo "CMAKE_PREFIX_PATH=/tmp/operator-yomk" >> "$GITHUB_ENV"
+          echo "PYTHONPATH=/tmp/operator-yomk/lib/python3.10/site-packages" >> "$GITHUB_ENV"
       - name: Build
         run: |
           python3 -m pip install -r src/robot_operator_web/requirements-jog.txt

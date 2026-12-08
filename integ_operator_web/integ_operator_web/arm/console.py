@@ -25,7 +25,8 @@ from .console_types import (
 from .lease import ArmLease
 from .model import ArmModel
 from .poses import PoseError, PoseStore
-from .trajectory import Limits, TrajectoryPoint, plan_move, plan_stop
+from ..audit import CURRENT_OPERATION
+from .trajectory import Limits, plan_move, stopping_points
 
 
 class ArmConsole(ArmLease):
@@ -39,11 +40,13 @@ class ArmConsole(ArmLease):
         spawn: Optional[Callable[[Callable[[], None]], None]] = None,
         wait: Callable[[float], None] = time.sleep,
         authority=None,
+        robot_id="",
     ) -> None:
         self.config = config
         self.controller = controller
         self._driver = driver
         self._pose_path = pose_path
+        self.robot_id = robot_id
         self._clock = clock
         self._wait = wait
         self._lock = threading.RLock()
@@ -69,7 +72,54 @@ class ArmConsole(ArmLease):
             self.model = model
             self.model_error = ""
             if self.poses is None:
-                self.poses = PoseStore(self._pose_path, self.joint_names)
+                self.poses = PoseStore(self._pose_path, self.joint_names, self.pose_identity())
+            else:
+                self.poses.identity = self.pose_identity()
+
+    def pose_identity(self):
+        return {'robot_id': self.robot_id, 'model_sha256': self.model.source_sha256,
+                'joints': [{'name': joint.name, 'kind': 'prismatic' if joint.prismatic else 'revolute',
+                            'unit': 'm' if joint.prismatic else 'rad'} for joint in self.model.joints]}
+
+    def review_pose(self, session, name):
+        with self._lock:
+            self._require_lease(session)
+            if self._execution is not None or self._sequence is not None:
+                raise ConsoleError('busy', '请等待当前运动或序列结束')
+            store = self._pose_store()
+            values = store.get(name, allow_unreviewed=True)
+            self._check_target(dict(zip(self.joint_names, values)))
+            store.review(name)
+
+    def preview_sequence(self, steps):
+        import hashlib
+        import json
+        if not isinstance(steps, list) or not 0 < len(steps) <= MAX_SEQUENCE:
+            raise ConsoleError('bad_sequence', f'序列需要 1 至 {MAX_SEQUENCE} 个步骤')
+        with self._lock:
+            origin = self._measured()
+            rows, signature = [], []
+            for index, step in enumerate(steps):
+                row = {'index': index, 'name': step.get('name', '') if isinstance(step, dict) else '', 'valid': False}
+                try:
+                    gear = self.config.gear(step['gear'])
+                    dwell = step.get('dwell_s', 0)
+                    if isinstance(dwell, bool) or not isinstance(dwell, (float, int)) or not math.isfinite(dwell) or dwell < 0:
+                        raise ValueError('停留时间必须为非负有限秒数')
+                    values = self._pose_store().get(step['name'])
+                    target = self._check_target(dict(zip(self.joint_names, values)))
+                    plan = plan_move(origin, target, self._limits(gear, origin, target))
+                    row.update(valid=True, motion_s=plan.duration, dwell_s=dwell, gear=gear.name)
+                    signature.append({'step': step, 'target': target})
+                    origin = target
+                except (ConsoleError, PoseError, KeyError, TypeError, ValueError) as exc:
+                    row['message'] = str(exc)
+                rows.append(row)
+            valid = all(row['valid'] for row in rows)
+            digest = hashlib.sha256(json.dumps({'identity': self.pose_identity(), 'steps': signature},
+                                               sort_keys=True).encode()).hexdigest()
+            return {'valid': valid, 'steps': rows, 'preview_id': digest,
+                    'total_s': sum(row['motion_s'] + row['dwell_s'] for row in rows) if valid else None}
 
     @property
     def joint_names(self) -> tuple[str, ...]:
@@ -234,11 +284,16 @@ class ArmConsole(ArmLease):
                 gear = self.config.gear(gear_name)
                 goal = self._check_target(target)
                 start = self._measured()
+                if _sequence is not None and _sequence.get("workflow"):
+                    _sequence["workflow"].preflight()
+                    _sequence["workflow"].fixed_check(start)
                 plan = plan_move(start, goal, self._limits(gear, start, goal))
                 if plan.duration <= 0.0:
                     raise ConsoleError("no_motion", "目标与当前位置相同")
                 started = self._clock() + self.config.start_delay
                 execution = _Execution("move", plan, gear, started, 0.0, label)
+                if _sequence is None and CURRENT_OPERATION.get():
+                    execution.operation = CURRENT_OPERATION.get().defer()
                 self._reserve_motion(session, continuation=_sequence is not None)
                 self._execution = execution
                 self._last_result = ""
@@ -256,7 +311,7 @@ class ArmConsole(ArmLease):
 
     def run_sequence(
         self, session: str, names: Sequence[str], gear_name: str, dwell_s: float = 0.0,
-        *, steps: Optional[Sequence[dict]] = None,
+        *, steps: Optional[Sequence[dict]] = None, _workflow=None,
     ) -> dict:
         """Go to saved poses one after another; every step passes the normal checks.
 
@@ -284,6 +339,8 @@ class ArmConsole(ArmLease):
                 raise ConsoleError("bad_dwell", f"第 {index} 段停留时间必须为非负有限秒数")
             self.config.gear(step["gear"])
             normalized.append({"name": step["name"], "gear": step["gear"], "dwell_s": float(dwell)})
+            if _workflow is not None:
+                normalized[-1]["target"] = dict(step["target"])
         names = [step["name"] for step in normalized]
         with self._lock:
             self._require_lease(session)
@@ -294,7 +351,7 @@ class ArmConsole(ArmLease):
                 raise ConsoleError("not_ready", reason)
             for index, name in enumerate(names, start=1):
                 try:
-                    values = self._pose_store().get(name)
+                    values = tuple(normalized[index-1]["target"][j] for j in self.joint_names) if _workflow is not None else self._pose_store().get(name)
                 except PoseError as exc:
                     raise ConsoleError("bad_pose", f"第 {index} 个：{exc}") from exc
                 try:
@@ -309,6 +366,11 @@ class ArmConsole(ArmLease):
                 reason = self._motion_ready()
                 if reason:
                     raise ConsoleError("not_ready", reason)
+                if _workflow is not None:
+                    _workflow.preflight()
+                    actual = self._measured()
+                    if not _workflow.check_start(actual):
+                        raise ConsoleError("start_changed", "模式切换后起点与审核不一致")
                 self._reserve_motion(session)
                 self._sequence = {
                     "session": session,
@@ -318,7 +380,11 @@ class ArmConsole(ArmLease):
                     "index": 0,
                     "dwell_s": normalized[0]["dwell_s"],
                     "wait_until": None,
+                    "workflow": _workflow,
+                    "operation": CURRENT_OPERATION.get(),
                 }
+                if self._sequence["operation"]:
+                    self._sequence["operation"].defer()
                 self._last_result = ""
                 sequence = self._sequence
             self._sequence_step(sequence)
@@ -333,6 +399,10 @@ class ArmConsole(ArmLease):
             if sequence["index"] >= total:
                 self._sequence = None
                 self._last_result = f"序列完成（{total} 个位姿）"
+                if sequence.get("operation"):
+                    sequence["operation"].finish("succeeded", self._last_result)
+                if sequence.get("workflow"):
+                    sequence["workflow"].finish(True, self._last_result)
                 return
             index, name = sequence["index"], sequence["names"][sequence["index"]]
             step = sequence["steps"][index]
@@ -340,13 +410,17 @@ class ArmConsole(ArmLease):
             sequence["dwell_s"] = step["dwell_s"]
             label = f"{index + 1}/{total} {name}"
             try:
-                values = self._pose_store().get(name)
+                if sequence.get("workflow"):
+                    sequence["workflow"].step(index)
+                    values = tuple(step["target"][j] for j in self.joint_names)
+                else:
+                    values = self._pose_store().get(name)
                 self.execute(
                     sequence["session"], dict(zip(self.joint_names, values)),
                     sequence["gear"], label, _sequence=sequence,
                 )
                 return
-            except (ConsoleError, PoseError) as exc:
+            except (ConsoleError, PoseError, ValueError, OSError) as exc:
                 if self._sequence is not sequence:
                     return
                 if isinstance(exc, ConsoleError) and exc.code == "no_motion":
@@ -355,6 +429,10 @@ class ArmConsole(ArmLease):
                 self._sequence = None
                 message = exc.message if isinstance(exc, ConsoleError) else str(exc)
                 self._last_result = f"序列中止（{label}）：{message}"
+                if sequence.get("operation"):
+                    sequence["operation"].finish("failed", self._last_result)
+                if sequence.get("workflow"):
+                    sequence["workflow"].finish(False, self._last_result)
 
     def _sequence_arrived(self, sequence: dict) -> None:
         # Called with the lock held, only after success or an already-reached pose.
@@ -375,6 +453,10 @@ class ArmConsole(ArmLease):
                 except ConsoleError as exc:
                     self._sequence = None
                     self._last_result = f"序列中止：{exc.message}"
+                    if sequence.get("operation"):
+                        sequence["operation"].finish("failed", self._last_result)
+                    if sequence.get("workflow"):
+                        sequence["workflow"].finish(False, self._last_result)
                     return
                 remaining = sequence["wait_until"] - self._clock()
                 if remaining <= 0:
@@ -390,36 +472,47 @@ class ArmConsole(ArmLease):
         with self._lock:
             self._stop_authority()
             cancelled = self._sequence is not None
+            sequence_operation = self._sequence.get("operation") if cancelled else None
+            if cancelled and self._sequence.get("workflow"):
+                self._sequence["workflow"].finish(False, "Operator stop or authority loss")
             self._sequence = None
             execution = self._execution
             if execution is None or execution.kind == "stop":
+                if sequence_operation:
+                    sequence_operation.finish("cancelled", "序列已取消")
                 if cancelled and execution is None:
                     self._last_result = "序列已取消"
                 return {"stopping": execution is not None}
-            # Same timeline (stamp) as the move. The stop trajectory starts one sample
-            # in the past with the move's own points, so the controller continues inside
-            # it and never interpolates from its receive-time state. Braking starts at
-            # ``cut``, ``stop_lead`` ahead of now.
             period = self.config.sample_period
             now = execution.plan_time(self._clock())
-            cut = now + self.config.stop_lead
-            stop = plan_stop(execution.plan, cut,
-                             self._limits(execution.gear, execution.plan.origin, execution.plan.target))
-            stopping = _Execution(
-                "stop", stop, execution.gear, execution.started, cut, execution.label
-            )
+            try:
+                stop, cut, points = stopping_points(
+                    execution.plan, now, self.config.stop_lead, period,
+                    self._limits(execution.gear, execution.plan.origin, execution.plan.target)
+                )
+                stopping = _Execution(
+                    "stop", stop, execution.gear, execution.started, cut, execution.label
+                )
+                stopping.operation = CURRENT_OPERATION.get()
+                if stopping.operation:
+                    stopping.operation.defer()
+                stopping.interrupted = tuple(op for op in (execution.operation, sequence_operation) if op)
+                for op in stopping.interrupted:
+                    op.event("cancel_requested", message="等待停止执行结果")
+            except ValueError as error:
+                self._execution = None
+                self._authority_unknown = True
+                self._authority_outcome_at = self._clock()
+                self._last_result = "停止规划失败；取消/保持及受限停止未确认"
+                for op in (execution.operation, sequence_operation):
+                    if op:
+                        op.finish("unknown", self._last_result)
+                try:
+                    self._driver.cancel()
+                except Exception as cancel_error:
+                    raise ConsoleError("stop_cancel_unconfirmed", self._last_result) from cancel_error
+                raise ConsoleError("stop_unrepresentable", self._last_result) from error
             self._execution = stopping
-            count = max(int(math.ceil((cut - max(now - period, 0.0)) / period)), 1)
-            prefix = [execution.plan.state(cut - (count - i) * period) for i in range(count)]
-        points = [point for point in prefix if point.time >= 0.0] + [
-            TrajectoryPoint(
-                point.time + cut,
-                point.positions,
-                point.velocities,
-                point.accelerations,
-            )
-            for point in stop.points(period)
-        ]
         self._send(stopping, points)
         return {"stopping": True, "duration_s": stop.duration}
 
@@ -428,9 +521,14 @@ class ArmConsole(ArmLease):
             with self._lock:
                 if self._execution is not execution:
                     return  # superseded (e.g. by a stop)
+                if execution.operation:
+                    execution.operation.finish("succeeded" if success else "failed", message)
+                for op in execution.interrupted:
+                    op.finish("cancelled" if success else "unknown", "已停止" if success else message)
                 self._execution = None
                 self._authority_outcome_at = self._clock()
                 if execution.kind == "stop":
+                    self._authority_unknown |= not success
                     self._last_result = "已停止" if success else f"停止失败：{message}"
                 else:
                     self._last_result = "已到达" if success else f"运动未完成：{message}"
@@ -441,6 +539,10 @@ class ArmConsole(ArmLease):
                         else:
                             self._sequence = None
                             self._last_result = f"序列中止（{execution.label}）：{message}"
+                            if sequence.get("operation"):
+                                sequence["operation"].finish("failed", self._last_result)
+                            if sequence.get("workflow"):
+                                sequence["workflow"].finish(False, self._last_result)
             if not success and execution.kind == "stop":
                 self._driver.cancel()  # fall back to the controller's hold
 
@@ -450,9 +552,15 @@ class ArmConsole(ArmLease):
                     return
                 if execution.kind == "move":
                     self.authority.require(self._arm_permit)
+                trace_options = {}
+                if execution.kind == "stop":
+                    trace_options["takeover_deadline"] = execution.started + execution.time_offset
+                if execution.kind == "move" and self._sequence is not None and self._sequence.get("workflow"):
+                    trace_options["trace"] = self._sequence["workflow"].for_submission()
                 execution.started = self._driver.send(
                     self.joint_names, points, done, execution.started,
                     start_delay=self.config.start_delay if execution.kind == "move" else 0.0,
+                    **trace_options,
                 )
         except Exception as exc:  # noqa: BLE001 - report, never leave a phantom execution
             done(False, str(exc))
@@ -521,6 +629,7 @@ class ArmConsole(ArmLease):
             ready = None if self.model is None else self._motion_ready(allow_mode_switch=True)
             return {
                 "lease": self._lease_status(session),
+                "scope": (robot.capability or {}).get("scope", ""),
                 "control_authority": self.authority.poll(self._permit_for(session)),
                 "control_mode": self.modes.status() if self.modes else None,
                 "model_error": self.model_error,

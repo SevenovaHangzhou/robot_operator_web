@@ -7,13 +7,13 @@
 <link rel="stylesheet" href="/static/common/base.css">
 <link rel="stylesheet" href="/static/status/style.css">
 </head>
-<body data-state="fault">
+<body data-state="down">
 
 
 <header class="glass bar">
   <div class="brand"><span class="brand-name" id="robot-label" hidden></span><span class="lbl">机器人状态</span></div>
   <div class="status-pill" role="status" aria-live="polite">
-    <span class="dot"></span><span class="status-word" id="status-word">故障</span><span class="status-note" id="status-note"></span>
+    <span class="dot"></span><span class="status-word" id="status-word">等待数据</span><span class="status-note" id="status-note"></span>
   </div>
   <div class="spacer"></div>
   <div class="facts"><span id="scope"></span><span>数据 <span class="t1" id="freshness"></span></span><span class="t1" id="clock"></span></div>
@@ -22,12 +22,13 @@
   </nav>
 </header>
 
-<div class="offline-banner" id="offline-banner" hidden>与机器人的连接已断开 <span id="offline-age"></span> 秒，下面是断开前的最后数据，正在自动重连。</div>
+<div class="offline-banner" id="offline-banner" hidden>未收到实时关节反馈<span id="offline-age"></span>。当前模型仅供查看，不能据此判断机器人状态。</div>
 
 <main>
-<div class="cols">
+<details class="glass card" id="data-quality"><summary>数据接入与配置</summary><button id="diagnostics-export" type="button">导出部署诊断</button><p id="diagnostics-result" class="hint"></p><div id="data-quality-list"></div></details>
+<div class="cols without-cameras">
 
-  <div class="stack">
+  <div class="stack camera-stack" id="camera-stack" hidden>
     <section class="glass card cam" data-camera="head"><div class="head"><b>头部相机</b><span class="fps-now">5 fps</span></div><div class="ph"><img alt="头部相机画面" hidden><span class="ph-text">连接中…</span></div></section>
     <section class="glass card cam" data-camera="chest"><div class="head"><b>胸部相机</b><span class="fps-now">5 fps</span></div><div class="ph"><img alt="胸部相机画面" hidden><span class="ph-text">连接中…</span></div></section>
     <div class="seg" role="radiogroup" aria-label="帧率"><span>帧率</span><button type="button" data-fps="1">1</button><button type="button" data-fps="5" class="on">5</button><button type="button" data-fps="10">10</button><span>fps</span></div>
@@ -72,24 +73,24 @@
     </section>
 
     <section class="glass card cpu-card">
-      <div class="head"><b>CPU</b><span>控制工控机 · 近 60 秒</span></div>
+      <div class="head"><b>CPU</b></div>
       <div class="cpu">
         <div>
           <div class="big"><span id="cpu-avg"></span><small>%</small></div><div class="lbl cpu-count" id="cpu-count"></div>
           <svg class="cpu-trend" viewBox="0 0 130 40" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="ar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a99bff" stop-opacity=".4"/><stop offset="1" stop-color="#a99bff" stop-opacity="0"/></linearGradient></defs><path id="cpu-area" fill="url(#ar)"/><path id="cpu-line" fill="none" stroke="#a99bff" stroke-width="1.6" stroke-linejoin="round"/></svg>
         </div>
         <div>
-          <div class="head rt-head"><b>实时核 · 1 kHz 控制线程</b><span id="rt-range"></span></div>
+          <div class="head rt-head"><b>实时核</b><span id="rt-range"></span></div>
           <div id="rt"></div>
           <div class="head gp-head"><b>通用核</b><span id="gp-note"></span></div>
           <div class="matrix" id="matrix"></div>
         </div>
       </div>
-      <p class="metrics-note" id="m-note">日志站未配置</p>
+      <p class="metrics-note"><span id="m-note" role="status">日志站未配置</span> <span id="m-age"></span> <a id="m-report" target="_blank" rel="noopener" hidden>运行记录</a></p>
       <div class="metrics">
         <div><span class="lbl">控制周期</span><b><span id="m-period"></span><small>ms</small></b></div>
         <div><span class="lbl">最大抖动</span><b><span id="m-jitter"></span><small>µs</small></b></div>
-        <div><span class="lbl">超时</span><b id="m-overrun-b"><span id="m-overrun"></span><small>次</small></b></div>
+        <div><span class="lbl">周期超期</span><b id="m-overrun-b"><span id="m-overrun"></span><small>次</small></b></div>
         <div><span class="lbl">温度</span><b><span id="m-temp"></span><small>°C</small></b></div>
       </div>
     </section>
@@ -97,9 +98,10 @@
 </div>
 
 <div class="alerts" id="alerts"></div>
+<details id="fault-history" class="glass card" hidden><summary>历史记录</summary><ul id="fault-history-items"></ul></details>
 </main>
 
-<div class="login glass" id="login" hidden>
+<div class="login glass" id="login">
   <form id="login-form">
     <b>登录</b>
     <p>状态页只读，但需要操作台令牌才能查看机器人数据。</p>

@@ -1,4 +1,6 @@
 // Head controls embedded in the arm page; login belongs to the containing page.
+import { controlHoldersText } from "../control-holders.js";
+import {waitingRequest, takeRequest, disconnectRequests, waitingText} from '../pending-request.mjs';
 const DEG = 180 / Math.PI;
 
 // onPositions receives measured head joint positions (rad) for the shared 3D model.
@@ -19,15 +21,17 @@ export function headControls(root, loginRequired, onPositions) {
         return;
       }
       const id = nextRequest++;
-      pending.set(id, { resolve, reject });
+      waitingRequest(pending, id, resolve, reject);
       socket.send(JSON.stringify({ type, id, ...body }));
     });
   }
 
   async function run(type, body) {
     try {
+      $("result").textContent = "正在提交…";
       await request(type, body);
-      $("result").textContent = "完成";
+      $("result").textContent = ['move', 'hold'].includes(type)
+        ? "请求已接受，执行状态见下方" : "请求已确认";
     } catch (error) {
       $("result").textContent = error.message;
     }
@@ -78,7 +82,7 @@ export function headControls(root, loginRequired, onPositions) {
   function render(data) {
     status = data;
     const mine = data.lease === "you";
-    $("lease").textContent = mine ? "持有头部控制权" : data.lease === "other" ? "其他终端控制中" : "无控制权";
+    $("lease").textContent = controlHoldersText(data.control_holders);
     $("lease").className = mine ? "tag ok" : data.lease === "other" ? "tag warn" : "tag";
     $("lease-op").textContent = mine ? "释放头部控制权" : "获取头部控制权";
     $("lease-op").disabled = !data.capability || data.lease === "other";
@@ -97,6 +101,13 @@ export function headControls(root, loginRequired, onPositions) {
       enable.motion_allowed && !enable.device_fault && data.feedback_fresh && data.joints.length > 0;
     $("move-op").disabled = !ready;
     $("hold-op").disabled = !data.capability || !data.feedback_fresh;
+    $("sync-op").disabled = !data.feedback_fresh;
+    if (data.execution) {
+      const execution = data.execution;
+      const names = {submitting: '提交中', executing: '执行中', succeeded: '完成',
+        cancelled: '已取消', failed: '失败', unknown: '结果待确认'};
+      $("execution").textContent = `${names[execution.state] || '结果待确认'} · ${execution.message} · ${execution.elapsed_s.toFixed(1)} s`;
+    }
     if (data.joints.length) buildJoints(data.joints);
     else {
       builtFor = "";
@@ -111,8 +122,10 @@ export function headControls(root, loginRequired, onPositions) {
   }
 
   function disconnected() {
-    for (const waiting of pending.values()) waiting.reject(new Error("头部连接已断开"));
-    pending.clear();
+    disconnectRequests(pending);
+    if (status?.execution && ['submitting', 'executing'].includes(status.execution.state)) {
+      $("execution").textContent = '连接中断，执行结果待确认；重新连接后读取状态。';
+    }
     status = null;
     $("conn").textContent = "未连接";
     $("conn").className = "tag bad";
@@ -136,9 +149,8 @@ export function headControls(root, loginRequired, onPositions) {
         $("conn").className = "tag ok";
         render(data);
       } else if (data.type === "result") {
-        const waiting = pending.get(data.id);
+        const waiting = takeRequest(pending, data.id);
         if (!waiting) return;
-        pending.delete(data.id);
         if (data.ok) waiting.resolve(data);
         else waiting.reject(new Error(data.message || data.error || "操作失败"));
       }
@@ -152,10 +164,12 @@ export function headControls(root, loginRequired, onPositions) {
   }
 
   $("lease-op").addEventListener("click", () => run(status?.lease === "you" ? "release" : "acquire"));
-  $("enable-op").addEventListener("click", () => run("enable", { enabled: true }));
+  $("enable-op").addEventListener("click", () => {
+    if (confirm(`确认使能运行栈作用域「${status?.capability?.scope || '未声明'}」？\n此操作调用统一使能服务，影响范围由运行栈决定。`)) run("enable", { enabled: true });
+  });
   $("disable-op").addEventListener("click", () => run("enable", { enabled: false }));
   $("reset-op").addEventListener("click", () => {
-    if (confirm("确认对头部执行故障复位？复位前应先排除故障原因。")) run("reset_fault");
+    if (confirm(`确认对运行栈作用域「${status?.capability?.scope || '未声明'}」执行故障复位？\n复位前应先排除故障原因。`)) run("reset_fault");
   });
   $("move-op").addEventListener("click", () => {
     if (!status) return;
@@ -164,5 +178,14 @@ export function headControls(root, loginRequired, onPositions) {
     run("move", { target });
   });
   $("hold-op").addEventListener("click", () => run("hold"));
+  setInterval(() => { $('wait').textContent = waitingText(pending); }, 500);
+  $("sync-op").addEventListener("click", () => {
+    if (!status?.feedback_fresh) return;
+    for (const joint of status.joints) {
+      const controls = targets.get(joint.name);
+      if (!controls || !Number.isFinite(joint.position)) continue;
+      controls.number.value = controls.slider.value = (joint.position * DEG).toFixed(1);
+    }
+  });
   return { connect };
 }

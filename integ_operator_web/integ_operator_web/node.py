@@ -49,6 +49,9 @@ class OperatorWebNode(Node):
         self.declare_parameter("status_robot_label", "")
         # Status page: log-station base URL for cycle statistics and waveform links ("" disables).
         self.declare_parameter("status_log_url", "")
+        # Browser-facing base of the same station; ":PORT" means the host the page was opened on.
+        # Empty: the links use status_log_url.
+        self.declare_parameter("status_log_public_url", "")
         # Status page: joint names for the pose readouts, as deployed (empty means not shown).
         for role in (
             "status_joint_updown",
@@ -125,7 +128,7 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
 
     config = config_from_mapping(yaml.safe_load(arm["config"].read_text(encoding="utf-8")))
     bridge = RosBridge(arm["joint_state_topic"])
-    console = ArmConsole(config, "", bridge, arm["poses"])
+    console = ArmConsole(config, "", bridge, arm["poses"], robot_id=arm.get('robot_id', ''))
     bridge.attach_console(console)
     if jog_motion_enabled:
         from ._rolling_sender import Sender
@@ -143,6 +146,7 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
         audit,
         view_model_share=arm["view_model_share"],
         view_model_file=arm["view_model_file"],
+        view_meshes=arm.get("prepared_meshes"),
         vacuum=VacuumControl(arm["vacuum_script"]) if arm["vacuum_script"].is_file() else None,
     )
     return page, JogPage(page, settings=arm.get('jog_settings'),
@@ -186,8 +190,10 @@ def status_page(
     robot_label="",
     roles=None,
     log_url="",
+    log_public_url="",
     model_file=None,
     mesh_lookup=None,
+    view_meshes=None,
 ):
     """The read-only status page and its own subscription thread."""
     from .status.feed import Feed, FeedNode
@@ -213,9 +219,10 @@ def status_page(
         camera_base=camera_base,
         robot_label=robot_label,
         roles=roles,
-        log_station=LogStation(log_url),
+        log_station=LogStation(log_url, public_base=log_public_url),
         model_file=model_file,
         mesh_lookup=mesh_lookup,
+        view_meshes=view_meshes,
     )
     # Polling starts in app start-up: at node start-up there is no running event loop yet.
     return page, feed_node
@@ -257,6 +264,7 @@ def main(argv=None, *, software_test_only=False, audit_path=None, arm=None, head
                 found = str(candidate) if candidate.is_file() else None
             return found
 
+    view_meshes = arm.get("prepared_meshes") if arm else None
     status, status_node = status_page(
         node,
         sessions,
@@ -264,12 +272,14 @@ def main(argv=None, *, software_test_only=False, audit_path=None, arm=None, head
         camera_base=node.get_parameter("status_camera_base").value,
         robot_label=node.get_parameter("status_robot_label").value,
         log_url=node.get_parameter("status_log_url").value,
+        log_public_url=node.get_parameter("status_log_public_url").value,
         roles={
             key: node.get_parameter(f"status_joint_{key}").value
             for key in ("updown", "head_yaw", "head_pitch", "steer1", "steer2", "steer3", "steer4")
         },
         model_file=model_file,
         mesh_lookup=mesh_lookup,
+        view_meshes=view_meshes,
     )
     pages, bridge = (status,), None
     arm_control = None

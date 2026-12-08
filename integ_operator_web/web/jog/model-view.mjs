@@ -69,7 +69,9 @@ export class ModelView {
       if (!this.loaded && !this.failedMeshes.size) this.status(`机器人网格加载中 · ${loaded}/${total}；首次加载取决于模型大小与网络速度`);
     };
     const loader = new URDFLoader(manager);
-    this.robot = await parseRobot(loader, info.urdf);
+    this.robot = await parseRobot(loader, info.urdf, 2, (loaded, total) => {
+      this.status(`整机网格 ${loaded} / ${total}`);
+    });
     this.frame = this.robot.links[info.frame];
     if (!this.frame) throw new Error('模型中缺少点动参考系，无法对齐轨迹');
     this.scene.add(this.robot);

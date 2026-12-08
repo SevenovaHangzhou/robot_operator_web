@@ -8,16 +8,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from typing import Callable, Optional
 import uuid
 
 from aiohttp import WSMsgType, web
 
+from ..runtime.services import bind
+from ..runtime.transport import command_reply
 from ..audit import AuditLog
 from ..operators import Operators
 from ..session import PAGE_WS_HEARTBEAT_S, Sessions, same_origin
 from .console import ArmConsole, ConsoleError
+from .commands import ArmCommands
 from .model import MESH_URL_PREFIX, ModelError, load_arm_model, resolve_mesh, without_visuals
 
 PAGE = "arm"
@@ -26,13 +30,6 @@ MAX_MESSAGE_BYTES = 16 * 1024
 CLOSE_LOGIN_REQUIRED = 4401
 # Whole-vehicle meshes are tens of MB; let the browser keep them for an hour.
 MESH_CACHE = {"Cache-Control": "private, max-age=3600"}
-RESET_OK_STAGES = {"success", "already_clear"}
-RESET_HINTS = {
-    "restart_required": "控制器状态无法确认，需要重启控制栈（工控机上 arm restart）",
-    "operation_in_progress": "另一项操作进行中，稍后再试",
-    "fault_reset_timeout": "复位后仍有轴未回到禁止合闸，检查首故障轴和实体安全链",
-    "preempted_by_disable": "被失能请求打断，稍后再试",
-}
 
 
 class ArmPage:
@@ -51,6 +48,7 @@ class ArmPage:
         view_model_share: Optional[Path] = None,
         view_model_file: Optional[Path] = None,
         vacuum=None,
+        view_meshes=None,
         status_period: float = STATUS_PERIOD_S,
     ) -> None:
         if not (web_dir / "index.html").is_file():
@@ -60,12 +58,15 @@ class ArmPage:
         self._operators = operators
         self._web_dir = web_dir
         self._share_lookup = share_lookup
-        self._set_enabled = set_enabled
-        self._reset_fault = reset_fault
         self._audit = audit or AuditLog(None)
+        self._view_meshes = view_meshes
         self._vacuum = vacuum
+        self.experiment_receiver = None
+        self._commands = ArmCommands(console, operators, set_enabled, reset_fault, vacuum,
+                                     lambda: self.experiment_receiver, entry=self.entry)
         self._status_period = status_period
         self._sockets: set[web.WebSocketResponse] = set()
+        self._disconnect_tasks = set()
         self._view_share = view_model_share.resolve() if view_model_share is not None else None
         self._view_text = self._view_prefix = self._view_metadata = None
         # Geometry for the browser: the model text of the running artifact, meshes from the share.
@@ -78,19 +79,32 @@ class ArmPage:
             if manifest.is_file():
                 stats.append(manifest.stat())
             version = "-".join(f"{item.st_mtime_ns:x}{item.st_size:x}" for item in stats)
-            self._view_prefix = f"/view-mesh/{version}/"
+            if view_meshes is not None:
+                version += "-" + view_meshes.version
+            self._view_prefix = view_meshes.prefix if view_meshes else f"/view-mesh/{version}/"
             self._view_metadata = {"entry": entry.name, "assets_version": version}
         operators.register_page(PAGE, lambda: console.lease_holder)
 
     def add_routes(self, app: web.Application) -> None:
+        self._endpoint = bind(app, "/OperatorArm", command=self._commands.command,
+                              snapshot=self.console.status)
         app.router.add_get("/arm", self._index)
         app.router.add_get("/api/arm/info", self._info)
         app.router.add_get("/api/arm/vacuum", self._vacuum_status)
         app.router.add_get(MESH_URL_PREFIX + "{path:.+}", self._mesh)
-        if self._view_prefix:
+        if self._view_meshes is not None:
+            self._view_meshes.add_routes(app, self._sessions)
+        elif self._view_prefix:
             app.router.add_get(self._view_prefix + "{path:.+}", self._view_mesh)
         app.router.add_get("/ws/arm", self._websocket)
+        import os
+        self.experiment_receiver = None
+        if os.environ.get("ROBOT_EXPERIMENT_RECEIVER_CONFIG"):
+            from remote_execution.receiver import configured
+            self.experiment_receiver = configured(self)
+            self.experiment_receiver.attach(app)
         app.on_shutdown.append(self._on_shutdown)
+        app.on_cleanup.append(self._wait_disconnects)
         app.cleanup_ctx.append(self._authority_worker)
 
     async def _authority_worker(self, _app):
@@ -133,6 +147,8 @@ class ArmPage:
         path = resolve_mesh(request.match_info["path"], self._view_lookup)
         if path is None:
             raise web.HTTPNotFound()
+        if self._view_meshes is not None:
+            path = self._view_meshes.resolve(path)
         return web.FileResponse(path, headers=MESH_CACHE)
 
     async def _info(self, request: web.Request) -> web.Response:
@@ -162,6 +178,7 @@ class ArmPage:
                 "urdf": urdf,
                 "arm_links": list(model.arm_links) if model else [],
                 "view_model": self._view_metadata,
+                "pose_identity": self.console.pose_identity() if self.console.model else None,
                 "view_model_key": sha256((self._view_text or self.console.model.source_xml).encode()).hexdigest()
                 if self.console.model else None,
             }
@@ -199,7 +216,7 @@ class ArmPage:
         client = request.remote or ""
         # One lease identity per connection: closing this socket stops what it commanded.
         connection = uuid.uuid4().hex
-        self._operators.connect(connection, login)
+        self._operators.connect(connection, login, request.remote or "")
         self._sockets.add(ws)
         await ws.send_json({'type': 'auth_ok', 'entry': self.entry,
                             'protocol': 'shared_arm_authority_v1'})
@@ -223,30 +240,53 @@ class ArmPage:
                 if operation is not None and kind not in ("stop", "release", *getattr(self, 'interrupt_commands', ())):
                     await ws.send_json({"type": "result", "id": body.get("id") if isinstance(body, dict) else None,
                                         "ok": False, "error": "busy", "message": "上一条运动请求尚未结束"})
-                elif kind in ("execute", "goto_pose", "run_sequence", "begin_motion", "set_control_mode", *getattr(self, 'concurrent_commands', ())):
+                elif kind in ("execute", "goto_pose", "run_sequence", "run_experiment_package", "begin_motion", "set_control_mode", *getattr(self, 'concurrent_commands', ())):
                     # One in-flight execution. Stop/release must reach the shared
                     # authority while its worker waits for the mode service.
                     operation = asyncio.create_task(self._handle(ws, connection, message.data, login, client))
                 else:
                     await self._handle(ws, connection, message.data, login, client)
         finally:
-            # Let the status task finish the login-expired close handshake before
-            # disconnect cleanup; cancelling it here can replace 4401 with 1000.
-            if self._sessions.active(login):
-                pusher.cancel()
-            try:
-                await pusher
-            except (asyncio.CancelledError, ConnectionResetError):
-                pass
-            await asyncio.get_running_loop().run_in_executor(None, self.console.disconnect, connection)
-            if operation is not None:
-                try:
-                    await operation
-                except (ConnectionError, RuntimeError):
-                    pass  # The connection is fenced before its worker can finish.
-            self._operators.disconnect(connection)
-            self._sockets.discard(ws)
+            # aiohttp 3.8 cancels request handlers when a peer closes the transport.
+            # Keep cleanup alive even if its worker has not started yet.
+            cleanup = asyncio.create_task(self._disconnect(ws, connection, login, pusher, operation))
+            self._disconnect_tasks.add(cleanup)
+            cleanup.add_done_callback(self._disconnect_done)
+            await asyncio.shield(cleanup)
         return ws
+
+    def _disconnect_done(self, task):
+        self._disconnect_tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            error = task.exception()
+            logging.getLogger(__name__).error("WebSocket disconnect cleanup failed",
+                                               exc_info=(type(error), error, error.__traceback__))
+
+    async def _wait_disconnects(self, _app):
+        if self._disconnect_tasks:
+            await asyncio.gather(*tuple(self._disconnect_tasks), return_exceptions=True)
+
+    async def _disconnect(self, ws, connection, login, pusher, operation):
+        # Preserve the login-expired close code while preventing further lease touches.
+        if self._sessions.active(login):
+            pusher.cancel()
+        try:
+            # Fence the owner before waiting for network closure or command results.
+            await asyncio.get_running_loop().run_in_executor(None, self.console.disconnect, connection)
+        finally:
+            try:
+                try:
+                    await pusher
+                except (asyncio.CancelledError, ConnectionResetError):
+                    pass
+                if operation is not None:
+                    try:
+                        await operation
+                    except (ConnectionError, RuntimeError):
+                        pass  # The connection is fenced before its worker can finish.
+            finally:
+                self._operators.disconnect(connection)
+                self._sockets.discard(ws)
 
     async def _push_status(self, ws: web.WebSocketResponse, connection: str, login=None) -> None:
         poses_version = None
@@ -255,7 +295,8 @@ class ArmPage:
                 await ws.close(code=4401, message=b'login expired')
                 return
             self.console.touch(connection)
-            status = self.console.status(connection)
+            status = self._endpoint.snapshot(connection)
+            status["control_holders"] = self._operators.holders()
             poses = self.console.poses.list() if self.console.poses else []
             version = json.dumps(poses, sort_keys=True)
             if version != poses_version:
@@ -264,137 +305,5 @@ class ArmPage:
             await asyncio.sleep(self._status_period)
 
     async def _handle(self, ws, connection, raw, login, client) -> None:
-        try:
-            message = json.loads(raw)
-            if not isinstance(message, dict) or not isinstance(message.get("type"), str):
-                raise ValueError("message must be an object with a type")
-        except ValueError:
-            await ws.send_json({"type": "result", "id": None, "ok": False, "error": "bad_json"})
-            return
-        kind, request_id = message.pop("type"), message.pop("id", None)
-        audit_kind = kind if self.entry == 'arm' else f'{self.entry}_{kind}'
-        try:
-            result = await asyncio.get_running_loop().run_in_executor(
-                None, self._command, kind, connection, message
-            )
-        except ConsoleError as exc:
-            self._audit.record(
-                audit_kind,
-                message,
-                ok=False,
-                error=exc.code,
-                message=exc.message,
-                session=login,
-                client=client,
-            )
-            await ws.send_json(
-                {
-                    "type": "result",
-                    "id": request_id,
-                    "ok": False,
-                    "error": exc.code,
-                    "message": exc.message,
-                }
-            )
-            return
-        except (KeyError, TypeError, ValueError) as exc:
-            self._audit.record(
-                audit_kind,
-                message,
-                ok=False,
-                error="bad_request",
-                message=str(exc),
-                session=login,
-                client=client,
-            )
-            await ws.send_json(
-                {
-                    "type": "result",
-                    "id": request_id,
-                    "ok": False,
-                    "error": "bad_request",
-                    "message": f"请求参数无效：{exc}",
-                }
-            )
-            return
-        self._audit.record(audit_kind, message, ok=True, session=login, client=client)
-        await ws.send_json({"type": "result", "id": request_id, "ok": True, **(result or {})})
-
-    def _command(self, kind: str, connection: str, body: dict) -> Optional[dict]:
-        console = self.console
-        if kind == "vacuum":
-            if self._vacuum is None:
-                raise ConsoleError("vacuum_unavailable", "未配置真空控制工具")
-            status = console.status(connection)
-            if status["lease"] != "you":
-                raise ConsoleError("lease_required", "请先获取控制权")
-            if status["moving"] or status["sequence"] or status["enable"]["busy"]:
-                raise ConsoleError("busy", "请等待当前运动、序列或使能操作结束")
-            return self._vacuum.set_output(body["output"], body["enabled"], body["expected"])
-        if kind == "acquire":
-            if not self._operators.may_acquire(PAGE, connection):
-                raise ConsoleError("lease_busy", "另一位操作员正在操作其他页面")
-            console.acquire(connection)
-        elif kind == "release":
-            console.release(connection)
-        elif kind == "set_control_mode":
-            if self.entry != 'arm':
-                raise ConsoleError("mode_entry", "请在关节控制页切换控制器模式")
-            if console.modes is None:
-                raise ConsoleError("mode_unavailable", "未提供控制模式切换服务")
-            return console.modes.switch_manual(connection, body["mode"])
-        elif kind == "preview":
-            return console.preview(body["target"], body["gear"])
-        elif kind == "execute":
-            return console.execute(connection, body["target"], body["gear"])
-        elif kind == "stop":
-            return console.stop()
-        elif kind == "goto_pose":
-            return console.goto_pose(connection, body["name"], body["gear"])
-        elif kind == "run_sequence":
-            return console.run_sequence(
-                connection,
-                body.get("names", []),
-                body.get("gear", ""),
-                body.get("dwell_s", 0),
-                steps=body.get("steps"),
-            )
-        elif kind == "save_pose":
-            console.save_pose(connection, body["name"], bool(body.get("overwrite", False)))
-        elif kind == "delete_pose":
-            console.delete_pose(connection, body["name"])
-        elif kind == "enable":
-            enabled = body["enabled"]
-            if not isinstance(enabled, bool):
-                raise TypeError("enabled must be a boolean")
-            console.begin_enable(connection)
-            confirmed = False
-            try:
-                result = self._set_enabled(enabled)
-                confirmed = True
-            finally:
-                console.end_enable(confirmed=confirmed)
-            if not result["accepted"]:
-                raise ConsoleError("enable_rejected", result["message"] or "使能请求被拒绝")
-            return result
-        elif kind == "reset_fault":
-            if self._reset_fault is None:
-                raise ConsoleError("reset_unavailable", "故障复位不可用")
-            console.begin_enable(connection)
-            confirmed = False
-            try:
-                result = self._reset_fault()
-                confirmed = True
-            finally:
-                console.end_enable(confirmed=confirmed)
-            if not result["ok"] or result["stage"] not in RESET_OK_STAGES:
-                hint = RESET_HINTS.get(result["stage"], "")
-                joint = f"，关节 {result['failed_joint']}" if result.get("failed_joint") else ""
-                raise ConsoleError(
-                    "reset_rejected",
-                    f"故障复位未完成：{result['stage']}{joint}。{hint}".rstrip("。") + "。",
-                )
-            return result
-        else:
-            raise ConsoleError("not_found", "未知操作")
-        return None
+        await command_reply(ws, self._endpoint, raw, connection, login, client,
+                            self._audit, "" if self.entry == "arm" else self.entry + "_", (ConsoleError,))

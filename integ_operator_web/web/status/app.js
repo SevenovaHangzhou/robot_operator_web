@@ -1,5 +1,7 @@
 // Status page view. Renders one snapshot from /ws/status; no data logic lives here.
 import { Stage } from "./stage.js";
+import {operationHistory} from '../operation-history.mjs';
+import { logStatus, logHref } from "./log-status.js";
 import {
   PX, MAXM, WARN, DANGER, CURRENT_MAX_A, SOC_WARN, SOC_DANGER, CORE_HOT, RT_TICK, MATRIX_ROWS, RECOVERED_MAX,
   CAMERA_WIDTH, CAMERA_STATUS_PERIOD_MS,
@@ -14,8 +16,21 @@ const clock = (s) => {
   return h ? `${p(h)}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 };
 
-const WORD = { ok: "运行中", warn: "有警告", fault: "故障", offline: "无数据" };
-const LEVEL = { fault: "故障", warn: "警告", stale: "无数据", recovered: "已恢复" };
+const WORD = { ok: "运行中", warn: "有警告", fault: "故障", offline: "无数据", unknown: "状态待确认" };
+operationHistory(document.querySelector('main'));
+$('diagnostics-export').addEventListener('click', async () => {
+  try {
+    const response = await fetch('/api/diagnostics');
+    if (!response.ok) throw new Error('请登录后导出诊断');
+    const report = await response.json();
+    report.browser = {model: stage.metrics || null, viewport: {width: innerWidth, height: innerHeight, pixel_ratio: devicePixelRatio}};
+    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], {type: 'application/json'}));
+    const link = document.createElement('a'); link.href = url; link.download = 'operator-diagnostics.json'; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    $('diagnostics-result').textContent = '已导出配置与接入状态；不包含访问令牌。';
+  } catch (error) { $('diagnostics-result').textContent = error.message; }
+});
+const LEVEL = { fault: "故障", warn: "警告", stale: "无数据", recovered: "故障记录" };
 let latest = null;
 
 // ------------------------------------------------------------------ header
@@ -30,10 +45,11 @@ function renderHeader(s) {
     .filter(([, n]) => n)
     .map(([level, n]) => `${n} ${LEVEL[level]}`)
     .join(" · ");
-  $("status-note").textContent = s.state === "offline" ? "与机器人断开" : counts || "无告警";
+  $("status-note").textContent = s.state === "offline" ? "与机器人断开" : counts ||
+    (s.state === 'unknown' ? '就绪或诊断数据缺失' : '当前已接入数据无告警');
   $("freshness").textContent = s.ages.joints_s == null ? "—" : `${s.ages.joints_s.toFixed(1)} 秒前`;
   $("offline-banner").hidden = s.state !== "offline";
-  $("offline-age").textContent = s.ages.joints_s == null ? "" : Math.round(s.ages.joints_s);
+  $("offline-age").textContent = s.ages.joints_s == null ? "" : `（${Math.round(s.ages.joints_s)} 秒）`;
 }
 setInterval(() => ($("clock").textContent = new Date().toLocaleTimeString("zh-CN", { hour12: false })), 250);
 
@@ -41,10 +57,13 @@ setInterval(() => ($("clock").textContent = new Date().toLocaleTimeString("zh-CN
 const stage = new Stage($("stage-view"));
 let modelState = "idle";
 function loadModel(s) {
-  if (!s.model || modelState !== "idle") return;
+  if (!s.model) { $("stage-loading").textContent = "未配置整机显示模型"; return; }
+  if (modelState !== "idle") return;
   modelState = "loading";
   stage
-    .load("/api/status/model", "/status-mesh")
+    .load("/api/status/model", s.mesh_prefix || "/status-mesh", (loaded, total) => {
+      $("stage-loading").textContent = `整机网格 ${loaded} / ${total}`;
+    })
     .then(() => { modelState = "ready"; $("stage-loading").hidden = true; })
     .catch(() => { modelState = "failed"; $("stage-loading").textContent = "整机模型不可用"; });
 }
@@ -207,7 +226,7 @@ function renderChassis(c, geo) {
 // ------------------------------------------------------------------ cpu
 function renderCpu(c, log) {
   $("cpu-avg").textContent = fix(c.usage_pct, 0);
-  $("cpu-count").textContent = `${c.count} 核平均`;
+  $("cpu-count").textContent = c.sample_period_s == null ? '等待第二次采样' : `${c.count} 核 · 最近 ${c.sample_period_s.toFixed(1)} s`;
   const isolated = new Set(c.isolated);
   const rt = [...isolated].sort((a, b) => a - b);
   $("rt-range").textContent = rt.length ? `${rt[0]}–${rt.at(-1)}` : "未隔离";
@@ -222,28 +241,33 @@ function renderCpu(c, log) {
   for (const bar of $("rt").querySelectorAll(".track i")) bar.style.width = `${bar.dataset.pct}%`;
   for (const tick of $("rt").querySelectorAll(".track u")) tick.style.left = `${RT_TICK}%`;
   const general = c.cores.filter((row) => !isolated.has(row.id));
-  const pcts = general.map((row) => (row.total ? (100 * row.busy) / row.total : 0));
+  const pcts = general.map((row) => row.usage_pct ?? null);
   $("gp-note").textContent = general.length
-    ? `${general[0].id}–${general.at(-1).id} · 最高 ${fix(Math.max(...pcts), 0)}%`
+    ? `${general[0].id}–${general.at(-1).id} · 最高 ${fix(pcts.some(Number.isFinite) ? Math.max(...pcts.filter(Number.isFinite)) : null, 0)}%`
     : "—";
   let m = "";
   for (let row = MATRIX_ROWS - 1; row >= 0; row--) {
     pcts.forEach((v) => {
-      const lit = Math.max(1, Math.round((v / 100) * MATRIX_ROWS));
+      const lit = v == null ? 0 : Math.round((v / 100) * MATRIX_ROWS);
       m += `<i class="${row < lit ? (v >= CORE_HOT ? "hot" : "on") : ""}"></i>`;
     });
   }
   $("matrix").innerHTML = m;
   // Cycle statistics come from the log station: cumulative since this run started.
   const cycle = log && log.cycle;
-  const stale = !cycle || cycle.stale;
+  const status = logStatus(log);
+  const stale = !cycle || cycle.stale || !status.recording;
   $("m-period").textContent = cycle && cycle.nominal_period_us != null ? fix(cycle.nominal_period_us / 1000, 2) : "—";
   $("m-jitter").textContent = cycle && cycle.max_jitter_us != null ? fix(cycle.max_jitter_us, 0) : "—";
   $("m-overrun").textContent = cycle && cycle.overruns != null ? fix(cycle.overruns, 0) : "—";
   $("m-overrun-b").className = stale || cycle.overruns == null ? "" : cycle.overruns === 0 ? "ok" : "bad";
-  $("m-note").textContent = !log || !log.available
-    ? (log && log.error === "pending" ? "日志站连接中" : log && log.error === "not_configured" ? "日志站未配置" : "日志站不可达")
-    : stale ? `日志站数据 ${fix(cycle && cycle.age_s, 0)} 秒未更新` : `日志站 · 本次运行累计 · ${fix(cycle.age_s, 0)} 秒前更新`;
+  // Only the state label is announced; the changing age is deliberately outside role=status.
+  if ($("m-note").textContent !== status.label) $("m-note").textContent = status.label;
+  $("m-age").textContent = "";
+  const report = $("m-report");
+  report.hidden = !log?.run?.report_url;
+  if (!report.hidden) report.href = logHref(log.run.report_url);
+  else report.removeAttribute("href");
   $("m-temp").textContent = fix(c.temperature_c, 0);
 }
 
@@ -254,13 +278,19 @@ function renderAlerts(s) {
   const recovered = s.alerts.filter((a) => a.level === "recovered").slice(0, RECOVERED_MAX);
   const shown = s.alerts
     .filter((a) => a.level !== "recovered")
-    .sort((a, b) => ORDER[a.level] - ORDER[b.level])
-    .concat(recovered);
+    .sort((a, b) => ORDER[a.level] - ORDER[b.level]);
+  const history = $("fault-history");
+  history.hidden = !recovered.length;
+  $("fault-history-items").innerHTML = recovered.map(a => {
+    const at = a.evidence?.at ? new Date(a.evidence.at * 1000).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+    const label = a.code === "sensor_not_ready" ? "编码器曾短暂未就绪" : a.title;
+    return `<li><span>${esc(at)} · ${esc(label)}</span> <a href="${esc(logHref(a.evidence.url))}" target="_blank" rel="noopener">查看记录</a></li>`;
+  }).join("");
   let html;
   if (s.state === "offline") {
     html = '<div class="glass al-summary blind"><span class="dot"></span><span>无法判断</span><span>与机器人断开，恢复连接后重新判断</span></div>';
   } else if (!shown.length) {
-    html = '<div class="glass al-summary"><span class="dot"></span><span>全部正常</span><span>诊断与就绪状态都没有问题</span></div>';
+    html = '<div class="glass al-summary"><span class="dot"></span><span>当前无告警</span></div>';
   } else {
     html = shown
       .slice(0, 5)
@@ -269,9 +299,9 @@ function renderAlerts(s) {
         return `<article class="glass al ${a.level}"><div class="code"><span>${esc(a.code)}</span><span class="dot${a.level === "stale" ? "" : ` lv-${a.level}`}"></span></div>`
           + `<div class="ttl">${esc(a.title)}</div>`
           + `<div class="pills"><span class="pill"><span class="dot lv-${a.level}"></span>${LEVEL[a.level]}</span>${a.part ? `<span class="pill">${esc(a.part)}</span>` : ""}</div>`
-          + `<div class="foot"><span>${a.evidence && a.evidence.at ? new Date(a.evidence.at * 1000).toLocaleTimeString("zh-CN", { hour12: false }) : esc(a.code)}</span>`
+          + `<div class="foot">`
           + (a.evidence && a.evidence.url
-            ? `<a href="${esc(a.evidence.url)}" target="_blank" rel="noopener">${a.evidence.kind === "waveform" ? "波形" : "运行记录"}</a>`
+            ? `<a href="${esc(logHref(a.evidence.url))}" target="_blank" rel="noopener">${a.evidence.kind === "waveform" ? "波形" : "运行记录"}</a>`
             : `<button type="button" disabled>无记录</button>`)
           + `</div></article>`;
       })
@@ -324,6 +354,8 @@ cams.forEach((cam) => {
 });
 async function pollCameras() {
   const base = latest?.camera_base || "";
+  document.getElementById("camera-stack").hidden = !base;
+  document.querySelector(".cols").classList.toggle("without-cameras", !base);
   if (!base) {
     cams.forEach((cam) => { setCameraSource(cam, base, false); showCamera(cam, false, "未配置相机预览服务"); });
     return;
@@ -356,6 +388,15 @@ addEventListener("keydown", (e) => { if (e.key === "Escape") $("raw").hidden = t
 // ------------------------------------------------------------------ snapshot stream
 function render(s) {
   latest = s;
+  const labels = {missing: '未收到数据', stale: '反馈过期', valid: '有效', unconfigured: '未配置关节映射', missing_joint: '反馈中没有该关节'};
+  const quality = s.data_quality || {};
+  const items = [...Object.entries(quality.sources || {}), ...Object.entries(quality.roles || {})];
+  $('data-quality-list').replaceChildren(...items.map(([name, value]) => {
+    const line = document.createElement('p'); line.className = 'hint';
+    line.textContent = `${name}${value.joint ? ` → ${value.joint}` : ''}：${labels[value.state] || value.state}${value.age_s == null ? '' : ` · ${value.age_s.toFixed(1)} 秒前`}`;
+    return line;
+  }));
+  $('data-quality').querySelector('summary').textContent = `数据接入与配置 · ${items.filter(([, value]) => value.state !== 'valid').length} 项待检查`;
   renderHeader(s);
   renderPose(s);
   s.batteries.forEach((b, i) => { b.name = ["左电池", "右电池"][i]; renderBattery(i, b); });
