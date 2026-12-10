@@ -4,6 +4,10 @@ import math
 import threading
 import time
 
+# The JTC action status topic is TRANSIENT_LOCAL: a subscriber receives the last status at once if
+# any goal was ever accepted. Silence after this long therefore means no goal since the server started.
+STATUS_SILENCE_S = 2.0
+
 
 class ArmIdleEvidence:
     def __init__(self, feedback_age, controller_age, *, clock=time.monotonic):
@@ -14,6 +18,7 @@ class ArmIdleEvidence:
         self.joints, self.desired = (), ()
         self.jtc_active = self.rolling_active = self.motion_inactive = False
         self.status_seen, self.active_goal = False, True
+        self.status_bound_at = math.inf
         self.pending, self.unknown = 0, False
         self.rolling = None
 
@@ -48,6 +53,10 @@ class ArmIdleEvidence:
                 if target == "jtc"
                 else (self.rolling_active and not self.jtc_active)
             )
+
+    def status_bound(self):
+        with self.lock:
+            self.status_bound_at = self.clock()
 
     def goal_status(self, statuses):
         with self.lock:
@@ -92,8 +101,10 @@ class ArmIdleEvidence:
                 return True
             return (
                 self.jtc_active
-                and self.status_seen
-                and not self.active_goal
+                and (
+                    (self.status_seen and not self.active_goal)
+                    or (not self.status_seen and now - self.status_bound_at >= STATUS_SILENCE_S)
+                )
                 and now - self.joints_at <= self.feedback_age
                 and self.joints_at > since
                 and len(self.joints) == len(expected_joints)

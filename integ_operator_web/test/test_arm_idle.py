@@ -121,3 +121,37 @@ def test_late_query_response_cannot_confirm_a_new_stop():
     readback.motion_joints = ("another",)
     assert not readback.probe(100.0)
     assert len(futures) == 2
+
+
+def test_status_silence_after_subscribe_means_no_goal_since_start():
+    # Fresh stack without any JTC goal: the TRANSIENT_LOCAL status topic never delivers a message.
+    clock = [100.0]
+    e = ArmIdleEvidence(0.2, 2.5, clock=lambda: clock[0])
+    e.controllers([NS(name="jtc", type="JointTrajectoryController", state="active")], "jtc")
+    e.status_bound()
+    e.controller_state(NAMES, [0, 0])
+    e.confirm_standstill(True, 99.9)
+    assert not e.idle(NAMES, 99.0)
+
+    def refresh(dt):
+        clock[0] += dt
+        e.controllers([NS(name="jtc", type="JointTrajectoryController", state="active")], "jtc")
+        e.controller_state(NAMES, [0, 0])
+        e.confirm_standstill(True, 99.9)
+
+    refresh(1.99)
+    assert not e.idle(NAMES, 99.0)
+    refresh(0.02)
+    assert e.idle(NAMES, 99.0)
+    e.goal_status([2])  # A real status always wins over silence.
+    assert not e.idle(NAMES, 99.0)
+
+
+def test_silence_without_subscription_is_not_evidence():
+    clock = [100.0]
+    e = ArmIdleEvidence(0.2, 2.5, clock=lambda: clock[0])
+    e.controllers([NS(name="jtc", type="JointTrajectoryController", state="active")], "jtc")
+    clock[0] += 10.0
+    e.controller_state(NAMES, [0, 0])
+    e.confirm_standstill(True, 109.9)
+    assert not e.idle(NAMES, 99.0)
