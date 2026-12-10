@@ -4,6 +4,7 @@ import { ArmViewer } from "./viewer.js";
 import { CompletionSound } from "./completion-sound.mjs";
 import { controlHoldersText } from "../control-holders.js";
 import { VacuumControls } from "./vacuum-controls.mjs";
+import { BatteryKeys } from "./battery-keys.mjs";
 import { VacuumPressure } from "./vacuum-pressure.mjs";
 import { headControls } from "../head/app.js";
 import {canSwitch} from '../jog/reach-state.mjs';
@@ -97,6 +98,7 @@ completionAudio.preload = 'auto';
 const completionSound = new CompletionSound(completionAudio, (message) => toast(message, true));
 const vacuumControls = new VacuumControls($("vacuum-panel"), (body) => post("/api/vacuum", body));
 const vacuumPressure = new VacuumPressure($("vacuum-pressure"));
+const batteryKeys = new BatteryKeys($("battery-key-panel"), (body) => post("/api/battery_key", body));
 const head = headControls(
   $("head-controls"),
   () => { $("login").hidden = false; },
@@ -188,6 +190,7 @@ function disconnected() {
   controllerMode.update(null);
   completionSound.reset();
   vacuumControls.setAccess(null);
+  batteryKeys.setAccess(null);
   vacuumPressure.disconnect();
   setChip("conn-chip", "连接中断", "bad");
   $("enable-chip").textContent = "未连接";
@@ -220,6 +223,7 @@ async function start() {
   if (location.hash === "#head-controls") $("head-controls").open = true;
   head.connect();
   vacuumControls.start();
+  batteryKeys.start();
   viewer = viewer || new ArmViewer($("viewer"));
   openSocket();
   await loadInfo();
@@ -721,6 +725,7 @@ function onStatus(status) {
   controllerMode.update(status, {cartesian: cartesianState});
   vacuumPressure.update(status.vacuum_pressure);
   vacuumControls.setAccess(status);
+  batteryKeys.setAccess(status);
   completionSound.update(status);
   const wasMoving = Boolean(state.status && state.status.moving);
   const sequenceChanged =

@@ -63,6 +63,20 @@
 
 
 
+      <details open id="battery-key-panel" class="glass card vacuum-panel battery-key-panel" aria-labelledby="battery-key-title">
+        <summary class="head"><b id="battery-key-title">电池 Key</b><span id="battery-key-chip" class="tag">等待读取</span></summary>
+        <div class="battery-keys">
+          <div class="battery-key"><span>左电池</span><strong data-battery-state="left">未知</strong>
+            <button type="button" class="warn" data-battery-off="left" disabled>断开</button>
+            <button type="button" data-battery-replaced="left" hidden disabled>已更换</button></div>
+          <div class="battery-key"><span>右电池</span><strong data-battery-state="right">未知</strong>
+            <button type="button" class="warn" data-battery-off="right" disabled>断开</button>
+            <button type="button" data-battery-replaced="right" hidden disabled>已更换</button></div>
+        </div>
+        <p id="battery-key-message" class="hint" role="status" aria-live="polite">登录后读取状态</p>
+        <p class="hint">状态为软件记录，不代表实测供电；仅提供断开，换上的新电池自动上电。</p>
+      </details>
+
       <section class="glass card" aria-label="关节目标">
         <div class="head"><b>关节目标</b><button id="sync-btn" type="button" class="small">目标 = 当前位置</button></div>
         <div id="joints" class="joints"></div>
