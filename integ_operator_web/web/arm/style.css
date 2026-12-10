@@ -84,6 +84,11 @@ body[data-control-mode="cartesian"] .cartesian-legend { display: inline; }
 .vacuum-buttons button small { font-size: 11px; color: var(--t3); }
 .vacuum-buttons button.on { border-color: rgba(200,255,77,.45); background: rgba(200,255,77,.08); }
 .vacuum-buttons button.on strong { color: var(--lime); }
+.battery-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.battery-key { display: grid; gap: 6px; padding: 12px 10px; border-radius: 14px; border: 1px solid rgba(255,255,255,.08); }
+.battery-key span { color: var(--t2); font-size: 12px; }
+.battery-key strong { font-size: 15px; font-weight: 500; }
+.battery-key strong.warn { color: var(--amber, #f5a524); }
 
 /* joint sliders (the head card uses the same rows) */
 .joints { display: flex; flex-direction: column; gap: 8px; }

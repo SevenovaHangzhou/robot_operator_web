@@ -49,6 +49,7 @@ class ArmPage:
         view_model_file: Optional[Path] = None,
         vacuum=None,
         view_meshes=None,
+        battery_keys=None,
         status_period: float = STATUS_PERIOD_S,
     ) -> None:
         if not (web_dir / "index.html").is_file():
@@ -61,9 +62,11 @@ class ArmPage:
         self._audit = audit or AuditLog(None)
         self._view_meshes = view_meshes
         self._vacuum = vacuum
+        self._battery_keys = battery_keys
         self.experiment_receiver = None
         self._commands = ArmCommands(console, operators, set_enabled, reset_fault, vacuum,
-                                     lambda: self.experiment_receiver, entry=self.entry)
+                                     lambda: self.experiment_receiver, entry=self.entry,
+                                     battery_keys=battery_keys)
         self._status_period = status_period
         self._sockets: set[web.WebSocketResponse] = set()
         self._disconnect_tasks = set()
@@ -91,6 +94,7 @@ class ArmPage:
         app.router.add_get("/arm", self._index)
         app.router.add_get("/api/arm/info", self._info)
         app.router.add_get("/api/arm/vacuum", self._vacuum_status)
+        app.router.add_get("/api/arm/battery_keys", self._battery_keys_status)
         app.router.add_get(MESH_URL_PREFIX + "{path:.+}", self._mesh)
         if self._view_meshes is not None:
             self._view_meshes.add_routes(app, self._sessions)
@@ -197,6 +201,12 @@ class ArmPage:
         else:
             state = await asyncio.get_running_loop().run_in_executor(None, self._vacuum.status)
         return web.json_response(state)
+
+    async def _battery_keys_status(self, request: web.Request) -> web.Response:
+        self._require_login(request)
+        if self._battery_keys is None:
+            return web.json_response({"configured": False, "available": False, "powered_off": None})
+        return web.json_response(self._battery_keys.status())
 
     # ------------------------------------------------------------------ WebSocket
     async def _on_shutdown(self, _app: web.Application) -> None:
