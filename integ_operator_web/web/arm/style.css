@@ -78,6 +78,9 @@ body[data-control-mode="cartesian"] .cartesian-legend { display: inline; }
 
 /* vacuum */
 .vacuum-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.vacuum-buttons.pump-starts { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 10px; }
+.pump-starts button.on:disabled { opacity: 1; }
+.vacuum-buttons button:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .vacuum-buttons button { height: auto; display: grid; gap: 4px; padding: 12px 6px; border-radius: 14px; }
 .vacuum-buttons button span { color: var(--t2); font-size: 12px; }
 .vacuum-buttons button strong { font-size: 15px; font-weight: 500; }
