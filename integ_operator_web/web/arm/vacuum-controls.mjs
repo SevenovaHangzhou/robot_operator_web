@@ -1,3 +1,6 @@
+const names = { pump: '真空泵总控', left: '左臂阀', right: '右臂阀', left_pump: '左泵', right_pump: '右泵' };
+const startOnly = output => output === 'left_pump' || output === 'right_pump';
+
 // Manual IO controls. Polling is read-only; only a click sends an explicit target.
 export class VacuumControls {
   // send(body) issues the write over the page WebSocket; reads poll GET /api/arm/vacuum.
@@ -87,7 +90,7 @@ export class VacuumControls {
   async toggle(output) {
     if (this.pending || !this.fresh() || !this.allowed() || this.document.busy) return;
     const expected = this.document.outputs[output];
-    if (typeof expected !== 'boolean') return;
+    if (typeof expected !== 'boolean' || (startOnly(output) && expected)) return;
     this.pending = output;
     this.revision += 1;
     this.lastMessage = '';
@@ -97,8 +100,7 @@ export class VacuumControls {
       const result = await this.request('POST', { output, enabled: !expected, expected });
       this.document = result.vacuum;
       this.receivedAt = performance.now();
-      const name = { pump: '真空泵', left: '左臂阀', right: '右臂阀' }[output];
-      this.lastMessage = `${name}${expected ? '已关闭' : '已开启'}，已读回确认`;
+      this.lastMessage = `${names[output]}${expected ? '已关闭' : '已开启'}，已读回确认`;
     } catch (error) {
       this.document = null;
       this.failed = true;
@@ -120,22 +122,28 @@ export class VacuumControls {
       const output = button.dataset.vacuum;
       const enabled = fresh ? this.document.outputs?.[output] : null;
       const known = typeof enabled === 'boolean';
-      button.disabled = !known || !this.allowed() || busy;
+      const single = startOnly(output);
+      button.disabled = !known || !this.allowed() || busy || (single && enabled);
       button.classList.toggle('on', known && enabled);
       button.setAttribute('aria-busy', String(this.pending === output));
-      if (known) button.setAttribute('aria-pressed', String(enabled));
+      if (known && !single) button.setAttribute('aria-pressed', String(enabled));
       else button.removeAttribute('aria-pressed');
+      const outputs = this.document?.outputs;
+      const partial = output === 'pump' && known && enabled &&
+        typeof outputs.left_pump === 'boolean' && typeof outputs.right_pump === 'boolean' &&
+        outputs.left_pump !== outputs.right_pump;
       button.querySelector('strong').textContent = this.pending === output
-        ? '执行中…' : known ? (enabled ? '已开启' : '已关闭') : '未知';
+        ? '执行中…' : partial ? '单泵开启' : known ? (enabled ? '已开启' : '已关闭') : '未知';
       button.querySelector('small').textContent = this.pending === output
-        ? '等待读回' : known ? (enabled ? '点击关闭' : '点击开启') : '等待有效状态';
+        ? '等待读回' : !known ? '等待有效状态' : single ? '线圈读回'
+        : output === 'pump' ? (enabled ? '全部关闭' : '全部开启') : (enabled ? '点击关闭' : '点击开启');
     }
     this.chip.textContent = busy ? '通信中' : fresh ? '已连接' : configured ? '状态不可用' : '未配置';
     this.chip.className = `tag ${fresh ? 'ok' : 'warn'}`;
     const accessMessage = !this.access ? '等待操作台连接' : this.access.lease !== 'you'
       ? '获取控制权后可操作' : !this.allowed() ? '等待当前运动、序列或使能操作结束' : '';
     this.message.textContent = this.pending ? '正在切换开关并读取确认…'
-      : this.document?.message || this.lastMessage || accessMessage || '点击按钮切换对应开关';
+      : this.document?.message || this.lastMessage || accessMessage || '';
     this.message.className = this.failed ? 'hint error' : 'hint';
   }
 }

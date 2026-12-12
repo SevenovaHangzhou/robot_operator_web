@@ -115,12 +115,16 @@
       <details id="vacuum-panel" class="glass card vacuum-panel" aria-labelledby="vacuum-title">
         <summary class="head"><b id="vacuum-title">真空</b><span id="vacuum-chip" class="tag">等待读取</span></summary>
         <div class="vacuum-buttons">
-          <button type="button" data-vacuum="pump" disabled><span>真空泵</span><strong>未知</strong><small>等待读取</small></button>
+          <button type="button" data-vacuum="pump" disabled><span>真空泵总控</span><strong>未知</strong><small>等待读取</small></button>
           <button type="button" data-vacuum="left" disabled><span>左臂阀</span><strong>未知</strong><small>等待读取</small></button>
           <button type="button" data-vacuum="right" disabled><span>右臂阀</span><strong>未知</strong><small>等待读取</small></button>
         </div>
+        <div class="vacuum-buttons pump-starts">
+          <button type="button" data-vacuum="left_pump" disabled><span>启动左泵</span><strong>未知</strong><small>等待读取</small></button>
+          <button type="button" data-vacuum="right_pump" disabled><span>启动右泵</span><strong>未知</strong><small>等待读取</small></button>
+        </div>
         <p id="vacuum-message" class="hint" role="status" aria-live="polite">登录后读取开关状态</p>
-        <p class="hint">三个开关独立控制；开启状态不代表已吸附。</p>
+        <p class="hint">单泵启动不改变另一侧。线圈开启不代表已吸附。</p>
       </details>
 
       <details class="glass card" aria-label="位姿">

@@ -147,7 +147,8 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
         view_model_share=arm["view_model_share"],
         view_model_file=arm["view_model_file"],
         view_meshes=arm.get("prepared_meshes"),
-        vacuum=VacuumControl(arm["vacuum_script"]) if arm["vacuum_script"].is_file() else None,
+        vacuum=VacuumControl(arm["vacuum_script"], pumps=bridge.pumps)
+        if arm["vacuum_script"].is_file() else None,
         battery_keys=bridge.battery_keys,
     )
     return page, JogPage(page, settings=arm.get('jog_settings'),
