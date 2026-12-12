@@ -47,6 +47,14 @@ class RollingRejections:
                         "takeover_mismatch",
                         "sequence_overflow",
                         "none",
+                        "hold_not_published",
+                        "point_view_allocation",
+                        "queued_worker_failed",
+                        "queued_input_overflow",
+                        "queued_epoch_changed",
+                        "queued_source_capacity",
+                        "queued_candidate_failed",
+                        "queued_commit_failed",
                     ):
                         continue
                     detail["reason"] = reason
@@ -57,7 +65,7 @@ class RollingRejections:
                     detail.update({key: float(values[key]) for key in ("value", "limit")})
                     detail.update(joint=values["joint"], quantity=values["quantity"])
                     if (
-                        not 0 <= detail["axis"] < 14
+                        not 0 <= detail["axis"]
                         or detail["segment"] < 0
                         or not 0 <= detail["start_ns"] < detail["end_ns"]
                         or not math.isfinite(detail["value"])

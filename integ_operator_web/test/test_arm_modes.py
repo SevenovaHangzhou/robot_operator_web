@@ -92,6 +92,7 @@ def jog_rig(setup):
         rolling_hold=NS(query=lambda names: {n: c.robot.positions[n] for n in names}),
     )
     output = c.jog_output = RollingOutput(c, bridge, Port())
+    output.sender.AXIS_COUNT = len(c.joint_names)
     identity = {"model_sha256": c.model.source_sha256, "joint_names": list(c.joint_names)}
     return c, driver, clock, io, access, output, identity
 

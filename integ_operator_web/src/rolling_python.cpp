@@ -2,6 +2,9 @@
 #include <chrono>
 #include <memory>
 #include <thread>
+#include <tuple>
+#include <type_traits>
+#include <vector>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 #include <robot_interfaces_rolling_client/rolling_sender.hpp>
@@ -116,7 +119,11 @@ PYBIND11_MODULE(_rolling_sender, module)
                   .def("close", &Sender::close, py::call_guard<py::gil_scoped_release>());
   sender.attr("Phase") = module.attr("Phase");
   sender.attr("SendResult") = module.attr("SendResult");
-  sender.attr("MAX_POINTS") = py::int_(rolling::Batch::MAX_POINTS);
+  sender.attr("AXIS_COUNT") = py::int_(std::tuple_size<decltype(rolling::Point{}.positions)>::value);
+  using Points = rolling::Batch::_points_type;
+  static_assert(std::is_same_v<Points, std::vector<Points::value_type, Points::allocator_type>>,
+    "Rebuild against the unbounded M-09 points interface");
+  sender.attr("POINTS_BOUNDED") = py::bool_(false);
   sender.attr("HOLDING") = py::int_(rolling::ControllerState::HOLDING);
   sender.attr("STATE_MAX_AGE_S") =
     py::float_(std::chrono::duration<double>(rolling::kStateMaxAge).count());

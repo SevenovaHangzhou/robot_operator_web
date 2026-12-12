@@ -73,7 +73,8 @@ class RealKeyboard:
         authority = entry.status.get('control_authority', {})
         busy = self.starting or self.task is not None or authority.get('phase') in ('moving', 'stopping')
         state.update(mode='real-rolling', readonly=False, input_mode='continuous',
-            rolling_joint_names=list(self.model.names), held_joint_names=list(self.model.held_joint_names),
+            rolling_joint_names=list(self.model.names),
+            held_joint_names=list((*self.model.held_joint_names, *self.model.layout.auxiliary_names)),
             distance_supported=True, pose_supported=True, pose_frame=self.jog.planner.chain.base,
             max_distance_mm=MAX_DISTANCE_MM,
             distance_move=self.distance, rotation_supported=True, angular_speed_options_deg_s=list(ANGULAR_SPEED_OPTIONS_DEG_S),

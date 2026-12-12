@@ -23,7 +23,7 @@ class Port:
     # Transport double only; the standard binding test checks these against RollingSender.
     Phase = NS(START_TIMED_OUT=6, INTERRUPTED=7, COMPLETED=3, STOPPED=4, REJECTED=5)
     SendResult = NS(SENT=0)
-    MAX_POINTS, HOLDING, STATE_MAX_AGE_S = 256, 0, 0.2
+    POINTS_BOUNDED, HOLDING, STATE_MAX_AGE_S = False, 0, 0.2
 
     def __init__(self):
         self.phase, self.sequence, self.sent = 0, 0, []
@@ -45,6 +45,7 @@ def ready(setup):
     console, _, _ = setup
     console.release("s1")
     port = Port()
+    port.AXIS_COUNT = len(console.joint_names)
     parameters = {
         "joints": list(console.joint_names),
         "buffer_capacity": 64,

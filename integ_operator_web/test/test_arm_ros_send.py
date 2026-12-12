@@ -142,3 +142,41 @@ def test_only_parsed_scope_absence_can_bypass_arm_resource():
         ),
     )
     assert updates[-1]["scope_has_arms"] is True
+
+
+@pytest.mark.parametrize('axes', [14, 15])
+def test_live_rolling_parameters_decode_optional_legacy_and_native_unit_margins(axes):
+    from rcl_interfaces.msg import ParameterValue
+    from integ_operator_web.arm.ros_bridge import ROLLING_PARAMETERS
+    values = []
+    for name in ROLLING_PARAMETERS:
+        if name == 'joints':
+            value = ParameterValue(type=9, string_array_value=[f'axis{i}' for i in range(axes)])
+        elif name == 'position_margins':
+            value = (ParameterValue(type=0) if axes == 14 else
+                     ParameterValue(type=8, double_array_value=[.05]*14 + [.02]))
+        elif name == 'queued_source_enabled':
+            value = ParameterValue(type=1, bool_value=True)
+        elif name == 'queued_source_input_point_capacity':
+            value = ParameterValue(type=2, integer_value=65536)
+        elif name == 'position_margin':
+            value = ParameterValue(type=3, double_value=.05 if axes == 14 else -1.)
+        elif name.startswith('joint_'):
+            value = ParameterValue(type=8, double_array_value=[1.]*axes)
+        else:
+            value = ParameterValue(type=2, integer_value=64)
+        values.append(value)
+    obj = NS(rolling_parameters=None, rolling_parameters_at=-1.)
+    RosBridge._received_rolling_parameters(obj, NS(values=values))
+    assert len(obj.rolling_parameters['joints']) == axes
+    assert obj.rolling_parameters['queued_source_enabled'] is True
+    assert obj.rolling_parameters['queued_source_input_point_capacity'] == 65536
+    if axes == 15:
+        assert obj.rolling_parameters['position_margins'] == [.05]*14 + [.02]
+    else:
+        assert 'position_margins' not in obj.rolling_parameters
+    assert obj.rolling_parameters_at > 0
+    previous = obj.rolling_parameters
+    values[0] = ParameterValue(type=0)
+    RosBridge._received_rolling_parameters(obj, NS(values=values))
+    assert obj.rolling_parameters is previous

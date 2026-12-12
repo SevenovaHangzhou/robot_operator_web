@@ -37,8 +37,10 @@ from .rolling_rejection import RollingRejections
 
 CAPABILITY = "arm_joint_trajectory"
 ROLLING_PARAMETERS = ["joints", "joint_position_lower", "joint_position_upper", "joint_velocity_limits",
-                      "joint_acceleration_limits", "position_margin",
-                      "buffer_capacity", "max_horizon_ms", "update_timeout_ms", "replace_lead_ms"]
+                      "joint_acceleration_limits", "position_margin", "position_margins",
+                      "buffer_capacity", "max_horizon_ms", "update_timeout_ms", "replace_lead_ms",
+                      "queued_source_enabled", "queued_source_input_point_capacity"]
+OPTIONAL_ROLLING_PARAMETERS = {"position_margins", "queued_source_enabled", "queued_source_input_point_capacity"}
 ENABLE_DIAGNOSTIC = "/robot/rt_control/enable_manager"
 
 
@@ -238,10 +240,13 @@ class RosBridge(Node):
         self._readback.motion_joints_at = time.monotonic()
 
     def _received_rolling_parameters(self, response):
-        fields = {2: "integer_value", 3: "double_value", 8: "double_array_value", 9: "string_array_value"}
-        if len(response.values) == len(ROLLING_PARAMETERS) and all(v.type in fields for v in response.values):
+        fields = {1: "bool_value", 2: "integer_value", 3: "double_value", 8: "double_array_value", 9: "string_array_value"}
+        if len(response.values) == len(ROLLING_PARAMETERS) and all(
+                v.type in fields or (n in OPTIONAL_ROLLING_PARAMETERS and v.type == 0)
+                for n, v in zip(ROLLING_PARAMETERS, response.values)):
             self.rolling_parameters = {n: list(getattr(v, fields[v.type])) if v.type in (8, 9)
-                                       else getattr(v, fields[v.type]) for n, v in zip(ROLLING_PARAMETERS, response.values)}
+                                       else getattr(v, fields[v.type]) for n, v in zip(ROLLING_PARAMETERS, response.values)
+                                       if v.type in fields}
             self.rolling_parameters_at = time.monotonic()
 
     def _received_joints(self, response) -> None:

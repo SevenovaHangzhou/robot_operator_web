@@ -109,3 +109,9 @@ systemctl --user daemon-reload && systemctl --user enable --now robot-operator-w
 可选Python包 `robot-experiment-transfer==1.1.0` 由 [robot_dynamic_parameter_Identification](https://github.com/SevenovaHangzhou/robot_dynamic_parameter_Identification) 的 `toolchain/remote_execution` 构建。机器人不需要18141、MuJoCo或分析库。使用固定提交构建并核验wheel后安装到专用目录；设置 `OPERATOR_WEB_PYTHONPATH` 指向该目录，`ROBOT_EXPERIMENT_RECEIVER_CONFIG` 指向机器人本地接收配置。未设置接收配置时不导入依赖、不注册接收路由，原操作保持不变；开启时缺依赖直接报错，不静默降级。
 
 部署配置和验证步骤见 [动作包交接](docs/experiment-transfer.md)。该扩展仅增加HTTP数据传输和既有WebSocket命令，不增加ROS/硬件接口。接收端只接受绑定当前模型、规划器、关节顺序、逐轴单位、档位和现场上下文的签名包；配置不同必须重新生成并审核，不能通过复制哈希解锁。
+
+### Cartesian / Rolling 版本同步
+
+当前末端网页与独立节点使用相同的固定 15 轴、无固定点数上限的 M-09 发送适配，
+必须按 `compat.yaml` 与 `deps.repos` 的同批提交重编。旧 ABI 的网页/节点与新版驱动不可混用。
+详见[2026-12-12 适配记录](docs/deployments/2026-12-12-cartesian-rolling-update.md)。

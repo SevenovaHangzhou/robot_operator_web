@@ -4,6 +4,7 @@ import math
 from .current_rolling import ros_time
 from .errors import JogError
 from .failure import controller_error
+from .rolling_capacity import point_capacity
 
 
 class CurrentStream:
@@ -41,7 +42,8 @@ class CurrentStream:
             reason = state.get('stop_reason', snapshot.get('stop_reason'))
             # robot_rt_control_interfaces/RollingJointControlState STOP_* constants.
             label = {0: '未提供原因', 1: '更新超时', 2: '缓冲轨迹耗尽', 3: '控制器失活',
-                     4: '控制器故障', 5: '控制器内部异常', 6: '轨迹正常结束'}.get(reason, '未知原因')
+                     4: '控制器故障', 5: '控制器内部异常（包括控制周期异常）', 6: '轨迹正常结束',
+                     7: '位置保护停车：继续运动后的制动轨迹将越过位置余量'}.get(reason, '未知原因')
             raise JogError('rolling_stopped', f'Rolling 控制器已停车：{label}（stop_reason={reason}）',
                            details={'source': 'rolling_state', 'stop_reason': reason})
         if snapshot['phase'] == 3:
@@ -67,8 +69,14 @@ class CurrentStream:
         knots = [anchor, *tail]
         self.source.validate(knots)
         prefix = [k for k in self.committed if elapsed - self.spacing <= k.time_ns < anchor.time_ns]
-        if len(prefix) + len(knots) + bool(prefix) > self.parameters['buffer_capacity']:
-            raise JogError('rolling_capacity', '未来窗口与保留前缀超过 Rolling 缓冲容量')
+        capacity = point_capacity(self.parameters)
+        # The optional source limit includes retained prefix knots in either mode.
+        # Only this replacement's points consume the separate queued input budget.
+        retained = len(prefix) + bool(prefix)
+        buffer = self.parameters['buffer_capacity']
+        if (buffer and retained + len(knots) > buffer
+                or capacity is not None and len(knots) > capacity):
+            raise JogError('rolling_capacity', '未来窗口超过 Rolling 运行缓冲或输入队列预算')
         final = (finishing and self.source.stop_until_ns <= knots[-1].time_ns or
                  not finishing and getattr(self.source, 'end_ns', math.inf) <= knots[-1].time_ns)
         self.proposed = prefix + knots

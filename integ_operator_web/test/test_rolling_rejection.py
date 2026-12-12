@@ -55,7 +55,9 @@ def test_rejection_evidence_is_validated_and_matched_to_exact_public_state(bad):
 
 
 @pytest.mark.parametrize(
-    "reason", ["snapshot_stale", "state_not_running", "epoch_changed", "snapshot_publish_failed"]
+    "reason", ["snapshot_stale", "state_not_running", "epoch_changed", "snapshot_publish_failed",
+               "hold_not_published", "point_view_allocation", "queued_worker_failed", "queued_source_capacity",
+               "queued_candidate_failed", "queued_commit_failed", "queued_input_overflow", "queued_epoch_changed"]
 )
 def test_admission_reason_survives_only_the_matching_sequence(reason):
     rejection = RollingRejections(NS(create_subscription=lambda *a, **kw: None), "rolling", None)
@@ -72,5 +74,17 @@ def test_admission_reason_survives_only_the_matching_sequence(reason):
     )
     rejection.receive(message)
     state = dict(epoch=7, last_sequence=5, last_result=9)
-    assert rejection.matching(state, [])["reason"] == reason
+    from integ_operator_web.cartesian.failure import describe
+    evidence = rejection.matching(state, [])
+    assert evidence["reason"] == reason
+    assert describe(evidence)
     assert rejection.matching({**state, "last_sequence": 6}, []) is None
+
+
+def test_lift_rejection_axis_14_is_matched_against_15_axis_runtime_order():
+    rejection = RollingRejections(NS(create_subscription=lambda *a, **kw: None), 'rolling', None)
+    names = [f'axis{i}' for i in range(14)] + ['lift']
+    rejection.receive(report(axis=14, joint='lift', quantity='velocity_positive', value=.005, limit=.004))
+    state = dict(epoch=7, last_sequence=2, last_result=6)
+    assert rejection.matching(state, names)['joint'] == 'lift'
+    assert rejection.matching(state, names[:-1]) is None

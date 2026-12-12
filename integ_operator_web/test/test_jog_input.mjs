@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JogInput, KEY_DIRECTIONS, MotionFeedback, motionCommand} from '../web/jog/input.mjs';
-function fixture() {
+function fixture(options = {}) {
   const events = [];
-  const input = new JogInput({step: d => events.push(d), stop: r => events.push(`stop:${r}`), release: r => events.push(`release:${r}`)});
+  const input = new JogInput({step: d => events.push(d), stop: r => events.push(`stop:${r}`), release: r => events.push(`release:${r}`), ...options});
   return {events, input};
 }
 test('six directions, main and keypad +/-, unarmed has no effect', () => {
@@ -146,4 +146,83 @@ test('angular feedback crosses 180 degrees, quaternion sign flips, and resets on
   feedback.begin(after,'yaw-',null,null,1,2,'z-');
   assert.ok(Math.abs(feedback.update({...state,rotation_orientation_xyzw:quat(2,179)}).holdTravelled-2)<1e-10);
   assert.equal(feedback.update({...state,model_identity:'left'}),null);
+});
+
+
+function keyboardFixture() {
+  let now = 0, sequence = 0;
+  const timers = new Map();
+  const state = fixture({
+    setTimer: (callback, delay) => { const id = ++sequence; timers.set(id, {callback, at: now + delay}); return id; },
+    clearTimer: id => timers.delete(id),
+  });
+  return {...state, advance: ms => {
+    now += ms;
+    for (const [id, timer] of timers) if (timer.at <= now) { timers.delete(id); timer.callback(); }
+  }, timers};
+}
+
+test('X11 keyup/keydown repeat pairs keep one continuous hold even with repeat=false', () => {
+  for (const code of ['ArrowUp', 'ArrowRight', 'KeyQ', 'NumpadAdd']) {
+    const {input, events, advance} = keyboardFixture();
+    input.arm(); input.keyboardDown(code, {timeStamp: 100});
+    for (let i = 0; i < 300; i++) {
+      advance(30);
+      input.keyboardUp(code, {timeStamp: 130 + i * 30});
+      advance(1);
+      input.keyboardDown(code, {timeStamp: 131 + i * 30, repeat: false});
+      assert.equal(input.held.has(code), true);
+    }
+    assert.deepEqual(events, [KEY_DIRECTIONS[code]]);
+    input.keyboardUp(code, {timeStamp: 9200});
+    advance(7); assert.equal(events.length, 1);
+    input.busy = false; assert.equal(input.resume(), false);
+    advance(1); assert.match(events[1], /^release:/);
+    assert.equal(input.held.size, 0);
+    assert.equal(input.resume(), false);
+  }
+});
+
+test('a genuine release is bounded and duplicate keyup cannot renew its deadline', () => {
+  const {input, events, advance} = keyboardFixture();
+  input.arm(); input.keyboardDown('ArrowUp', {timeStamp: 100});
+  input.keyboardUp('ArrowUp', {timeStamp: 200}); advance(5);
+  input.keyboardUp('ArrowUp', {timeStamp: 205}); advance(3);
+  assert.equal(input.held.size, 0); assert.match(events.at(-1), /^release:/);
+  assert.equal(input.armed, true);
+});
+
+test('distinct presses and direction changes are not treated as autorepeat', () => {
+  for (const [code, timeStamp] of [['ArrowUp', 205], ['ArrowRight', 201], ['ArrowUp', 199]]) {
+    const {input, events, timers} = keyboardFixture();
+    input.arm(); input.keyboardDown('ArrowUp', {timeStamp: 100});
+    input.keyboardUp('ArrowUp', {timeStamp: 200});
+    input.keyboardDown(code, {timeStamp});
+    assert.match(events[1], /^release:/);
+    assert.deepEqual([...input.held], [code]); assert.equal(timers.size, 0);
+  }
+});
+
+test('Esc and focus cancellation stop immediately and retire pending release timers', () => {
+  for (const reason of ['Escape', '页面失焦', '页面已进入后台']) {
+    const {input, events, timers, advance} = keyboardFixture();
+    input.arm(); input.keyboardDown('ArrowUp', {timeStamp: 100});
+    input.keyboardUp('ArrowUp', {timeStamp: 200});
+    if (reason === 'Escape') input.keyboardDown('Escape', {timeStamp: 201});
+    else input.cancel(reason);
+    assert.match(events.at(-1), /^stop:/); assert.equal(input.armed, false);
+    assert.equal(timers.size, 0);
+    input.arm(); advance(20); assert.equal(input.armed, true);
+    assert.equal(events.length, 2);
+  }
+});
+
+test('modified/editor keydown cannot keep a pending movement alive', () => {
+  for (const options of [{modified:true}, {editable:true}]) {
+    const {input, events} = keyboardFixture();
+    input.arm(); input.keyboardDown('ArrowUp', {timeStamp: 100});
+    input.keyboardUp('ArrowUp', {timeStamp: 200});
+    assert.equal(input.keyboardDown('ArrowUp', {timeStamp: 201, ...options}), false);
+    assert.match(events.at(-1), /^release:/); assert.equal(input.held.size, 0);
+  }
 });

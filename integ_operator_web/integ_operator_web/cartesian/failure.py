@@ -13,7 +13,13 @@ ADMISSION_REASONS = {'snapshot_busy': '实时状态快照在读取期限内持�
     'state_not_running': '控制器已进入停车或非运行状态', 'epoch_changed': '控制会话已改变',
     'invalid_desired': '控制指令快照无效', 'time_overflow': '制动前瞻时间无效',
     'snapshot_publish_failed': '未来轨迹交接失败', 'feedback_stale': '硬件反馈已过期',
-    'takeover_mismatch': '实测位置与保持指令不一致', 'sequence_overflow': '会话序号不可再用'}
+    'takeover_mismatch': '实测位置与保持指令不一致', 'sequence_overflow': '会话序号不可再用',
+    'snapshot_stale': '实时状态快照已过期', 'hold_not_published': '控制器保持指令快照尚未发布',
+    'point_view_allocation': '轨迹视图分配失败', 'queued_worker_failed': '轨迹队列工作线程失败',
+    'queued_source_capacity': '轨迹队列预算不足', 'queued_candidate_failed': '未来轨迹候选构建失败',
+    'queued_commit_failed': '未来轨迹队列提交失败',
+    'queued_input_overflow': '待处理轨迹输入总点数超过队列预算',
+    'queued_epoch_changed': '轨迹队列准备期间控制会话已改变'}
 
 
 def describe(detail):

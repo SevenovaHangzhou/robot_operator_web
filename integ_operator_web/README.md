@@ -266,7 +266,9 @@ Yomk 服务边界、构建依赖和 `--view-mesh-cache` 显示缓存见 [Yomk �
 
 启动状态为 `unverified`。JTC active 时要求无活动 Action、目标速度为零；Rolling active 时要求新鲜 HOLDING 状态且 JTC 不活动。两者都 inactive 时也不能直接交接。所有路径都必须取得 EnableManager 域内只读 `~/<组>/confirm_standstill`（类型 `std_srvs/srv/Trigger`；组为 `<组>.motion_joints` 等于本页轨迹控制器关节的那个运动组）的成功确认；查询必须晚于本次终态/停车屏障，且响应仍新鲜。该服务复用模式切换已有的内部实时采样、连续窗口、反馈时效和 `stableActualInterval()` 判据，不切换模式、不使能、不写驱动命令。结果不明、超时或没有新的实时样本时不能返回空闲。网页不计算位置/速度停稳窗口。
 
-ArmPage 的后台任务是权限轮询的唯一调度者。RollingSender 拥有 epoch、sequence、确认和结束状态；绑定直接暴露 Phase、SendResult、MAX_POINTS、HOLDING 与 STATE_MAX_AGE_S。网页只检查会话权限、输入格式与保持命令衔接，轨迹数学准入由 Rolling 控制器负责，失败通过现有拒绝诊断反馈。
+ArmPage 的后台任务是权限轮询的唯一调度者。RollingSender 拥有 epoch、sequence、确认和结束状态；绑定直接暴露 Phase、SendResult、AXIS_COUNT、POINTS_BOUNDED、HOLDING 与 STATE_MAX_AGE_S。
+当前固定 15 轴、无固定点数上限的 M-09 接口需与 robot_interfaces 同批重编部署；
+客户端按运行 buffer_capacity 和队列输入预算准入，buffer_capacity=0 表示不限制点数。网页只检查会话权限、输入格式与保持命令衔接，轨迹数学准入由 Rolling 控制器负责，失败通过现有拒绝诊断反馈。
 
 `/arm` 关节动作、到位和序列选择 JTC；`/jog` 规划器的 `begin_motion` 选择 Rolling。两者一起加载，只有所选控制器激活。有效请求在同一权限代次内预留运动资源，确认已使能、反馈新鲜与停稳，再通过公开 `/rt/arms/set_control_mode` 选模；当前模式已匹配时不重复请求。服务成功后确认实际控制器互斥及切换后的停稳反馈，才允许发送。序列只在开始时选择一次，不在各段间切换。
 

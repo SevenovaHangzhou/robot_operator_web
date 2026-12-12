@@ -102,11 +102,12 @@ class JogPage(ArmPage):
     @property
     def max_message_bytes(self):
         output = self.console.control.jog_output
-        return (
-            output.sender.MAX_POINTS * len(self.console.control.joint_names) * 2 * 32 + 8192
-            if output
-            else 8192
-        )
+        from ..cartesian.rolling_capacity import point_capacity
+        parameters = output.bridge.rolling_parameters if output else None
+        capacity = point_capacity(parameters) if parameters else None
+        # Unbounded direct-mode admission does not mean an unbounded browser upload.
+        # Normal browser requests contain directions/poses; internal planning bypasses WS.
+        return capacity * len(self.console.control.joint_names) * 2 * 32 + 8192 if capacity else 8192
 
     def __init__(self, arm_page, *, settings=None, exit_log=None):
         self.arm_page = arm_page
