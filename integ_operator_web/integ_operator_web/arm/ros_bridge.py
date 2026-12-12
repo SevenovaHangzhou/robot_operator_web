@@ -24,6 +24,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from trajectory_msgs.msg import JointTrajectoryPoint
 
+from ..battery_keys import BatteryKeys
 from ..enable_services import EnableServices
 from .console import ArmConsole, ConsoleError
 from .model import ModelError, load_arm_model
@@ -89,6 +90,7 @@ class RosBridge(Node):
         services = EnableServices(self, self._group, ConsoleError)
         self.set_enabled = services.set_enabled
         self.reset_fault = services.reset_fault
+        self.battery_keys = BatteryKeys(self, self._group, ConsoleError)
         self._controllers = self.create_client(
             ListControllers, "/controller_manager/list_controllers", callback_group=self._group
         )

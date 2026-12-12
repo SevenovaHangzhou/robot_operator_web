@@ -13,11 +13,13 @@ RESET_HINTS = {
 
 
 class ArmCommands:
-    def __init__(self, console, operators, set_enabled, reset_fault, vacuum, receiver, entry="arm"):
+    def __init__(self, console, operators, set_enabled, reset_fault, vacuum, receiver, entry="arm",
+                 battery_keys=None):
         self.entry = entry
         self.console, self._operators = console, operators
         self._set_enabled, self._reset_fault = set_enabled, reset_fault
         self._vacuum, self.receiver = vacuum, receiver
+        self._battery_keys = battery_keys
 
     def command(self, kind: str, connection: str, body: dict) -> Optional[dict]:
         console = self.console
@@ -30,6 +32,16 @@ class ArmCommands:
             if status["moving"] or status["sequence"] or status["enable"]["busy"]:
                 raise ConsoleError("busy", "请等待当前运动、序列或使能操作结束")
             return self._vacuum.set_output(body["output"], body["enabled"], body["expected"])
+        if kind == "battery_key":
+            # ELECTRI-270: power-off for a pack swap is allowed while enabled; the PLC node guards it.
+            if self._battery_keys is None:
+                raise ConsoleError("battery_key_unavailable", "未配置电池 Key 控制")
+            status = console.status(connection)
+            if status["lease"] != "you":
+                raise ConsoleError("lease_required", "请先获取控制权")
+            if status["moving"] or status["sequence"] or status["enable"]["busy"]:
+                raise ConsoleError("busy", "请等待当前运动、序列或使能操作结束")
+            return self._battery_keys.request(body["side"], body["action"])
         if kind == "acquire":
             if not self._operators.may_acquire("arm", connection):
                 raise ConsoleError("lease_busy", "另一位操作员正在操作其他页面")

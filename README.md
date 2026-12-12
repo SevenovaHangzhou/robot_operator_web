@@ -54,6 +54,7 @@ RT-Control 内部接口（不进公共仓库；行为以 `compat.yaml` 固定的
 | `/enable_manager/get_parameters`（`motion_groups`、`<组>.motion_joints`）、`/<enable_manager>/<组>/confirm_standstill` | 机械臂所在运动组的关节、停稳确认 |
 | `/<controller>/controller_state`、`/<controller>/query_state`、FJT `/_action/status` | 手臂轨迹执行状态 |
 | 诊断条目 `/robot/rt_control/enable_manager` | 使能状态与阶段 |
+| `/plc_io_modbus/battery/{left,right}/{power_off,replaced}`（`std_srvs/Trigger`）、`/plc_io_modbus/battery/power_off_state`（JSON 字符串，transient_local） | 电池 Key 断开与已更换确认；守卫由 PLC 节点执行（ELECTRI-273） |
 
 ## Yomk 控制台
 

@@ -45,6 +45,7 @@ class ArmReadback:
             qos_profile_action_status_default,
             callback_group=self.group,
         )
+        self.evidence.status_bound()
 
     def probe(self, since):
         # ArmPage owns authority polling. This query only gathers read-only evidence.
