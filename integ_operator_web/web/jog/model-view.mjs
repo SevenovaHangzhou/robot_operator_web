@@ -9,7 +9,7 @@ export class ModelView {
     this.status = status;
     this.renderer = new THREE.WebGLRenderer({antialias: true, alpha: true});
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    this.renderer.setClearColor(0x111b1e, 1);
+    this.renderer.setClearColor(0xf7f9fb, 1);
     container.appendChild(this.renderer.domElement);
     this.scene = new THREE.Scene();
     this.reachOverlay = new TcpOverlay(this.scene, () => { this.needsDraw = true; });
@@ -25,7 +25,7 @@ export class ModelView {
     this.scene.add(new THREE.HemisphereLight(0xf4fff8, 0x3b474b, 2.4));
     const sun = new THREE.DirectionalLight(0xffffff, 2);
     sun.position.set(3, -4, 5); this.scene.add(sun);
-    const grid = new THREE.GridHelper(4, 40, 0x45665c, 0x253a3d);
+    const grid = new THREE.GridHelper(4, 40, 0xabb9c8, 0xdce1e6);
     grid.rotation.x = Math.PI / 2; this.scene.add(grid);
     this.scene.add(new THREE.AxesHelper(.2));
     this.robot = null; this.frame = null; this.lastState = null;
@@ -36,10 +36,10 @@ export class ModelView {
     this.lineGeometry.setAttribute('position', new THREE.BufferAttribute(this.traceBuffer, 3));
     this.lineGeometry.setDrawRange(0, 0);
     this.trace = new THREE.Line(this.lineGeometry,
-      new THREE.LineBasicMaterial({color: 0x62d9ff, depthTest: false, transparent: true, opacity: .95}));
+      new THREE.LineBasicMaterial({color: 0x008399, depthTest: false, transparent: true, opacity: .95}));
     this.trace.frustumCulled = false; this.trace.renderOrder = 10;
     this.marker = new THREE.Mesh(new THREE.SphereGeometry(.0008, 16, 12),
-      new THREE.MeshBasicMaterial({color: 0x78ffc2, depthTest: false}));
+      new THREE.MeshBasicMaterial({color: 0x087753, depthTest: false}));
     this.marker.renderOrder = 11;
     this.axes = new THREE.AxesHelper(.07);
     this.failedMeshes = new Set();
@@ -80,7 +80,7 @@ export class ModelView {
     this.fit();
     this.robot.traverse(child => {
       if (child.isMesh && child !== this.marker) {
-        child.material = new THREE.MeshStandardMaterial({color: 0xb9c8c8, metalness: .2, roughness: .55});
+        child.material = new THREE.MeshStandardMaterial({color: 0x8594a4, metalness: .2, roughness: .55});
       }
     });
     if (this.lastState) this.update(this.lastState);
@@ -144,7 +144,7 @@ export class ModelView {
     this.activeLinks.clear();
     this.robot.joints[state.joint_names[0]]?.traverse(child => { if (child.isMesh) this.activeLinks.add(child); });
     this.robot.traverse(child => {
-      if (child.isMesh && child !== this.marker) child.material.color.setHex(this.activeLinks.has(child) ? 0x99d9c1 : 0xb9c8c8);
+      if (child.isMesh && child !== this.marker) child.material.color.setHex(this.activeLinks.has(child) ? 0x38aa84 : 0x8594a4);
     });
     const jointNames = state.model_joint_names || state.joint_names, q = state.model_q_rad || state.q_rad;
     jointNames.forEach((name, i) => this.robot.joints[name]?.setJointValue(q[i]));

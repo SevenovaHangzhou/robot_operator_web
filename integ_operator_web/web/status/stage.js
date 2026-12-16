@@ -1,4 +1,4 @@
-// Whole-robot view with violet-blue lighting on a transparent canvas.
+// Whole-robot view on a transparent canvas.
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import URDFLoader from "./vendor/URDFLoader.js";
@@ -17,15 +17,14 @@ export class Stage {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.enablePan = false;
-    this.scene.add(new THREE.HemisphereLight(0xd8d3f5, 0x101323, 1.6));
+    this.scene.add(new THREE.HemisphereLight(0xe6e9ed, 0x36414c, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 1.8);
     key.position.set(2.5, -2.5, 4);
     this.scene.add(key);
-    const rim = new THREE.DirectionalLight(0x7cc4ff, 1.4);
+    const rim = new THREE.DirectionalLight(0x81aff8, 1.4);
     rim.position.set(-3, 3, 1.5);
     this.scene.add(rim);
-    // Violet fill and blue rim reflect the original console palette on the metal.
-    const fill = new THREE.DirectionalLight(0xa99bff, 1.15);
+    const fill = new THREE.DirectionalLight(0x235ee9, 1.15);
     fill.position.set(3, 2, 2);
     this.scene.add(fill);
     this.scene.add(floorRings());
@@ -112,12 +111,12 @@ function floorRings() {
     for (let i = 0; i <= 160; i++) { const a = (i / 160) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, 0.002)); }
     g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity })));
   };
-  ring(0.55, 0x7cc4ff, 0.9);
-  ring(0.85, 0x2b3340, 1);
-  ring(1.3, 0x2b3340, 1);
-  ring(1.9, 0x2b3340, 1);
+  ring(0.55, 0x81aff8, 0.9);
+  ring(0.85, 0xdce1e6, 1);
+  ring(1.3, 0xdce1e6, 1);
+  ring(1.9, 0xdce1e6, 1);
   const cross = [new THREE.Vector3(-1.9, 0, 0.002), new THREE.Vector3(1.9, 0, 0.002), new THREE.Vector3(0, -1.9, 0.002), new THREE.Vector3(0, 1.9, 0.002)];
-  g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cross), new THREE.LineBasicMaterial({ color: 0x2b3340 })));
+  g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cross), new THREE.LineBasicMaterial({ color: 0xdce1e6 })));
   return g;
 }
 

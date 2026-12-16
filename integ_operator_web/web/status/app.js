@@ -121,10 +121,10 @@ const PLACEHOLDER_SENSORS = [
 ];
 const PLACEHOLDER_WHEELS = [{ x: 185, y: 150 }, { x: 275, y: 150 }, { x: 185, y: 280 }, { x: 275, y: 280 }];
 const ST = {
-  safe: { f: "rgba(255,255,255,.05)", a: "rgba(255,255,255,.55)", w: 1.5, t: "rgba(255,255,255,.64)" },
-  warn: { f: "rgba(255,166,61,.16)", a: "#ffa63d", w: 2, t: "#ffa63d" },
-  danger: { f: "rgba(255,90,121,.24)", a: "#ff5a79", w: 2.5, t: "#ff5a79" },
-  none: { f: "none", a: "rgba(255,255,255,.3)", w: 1, t: "rgba(255,255,255,.5)" },
+  safe: { f: "#edf4ff", a: "#658ec6", w: 1.5, t: "#36414c" },
+  warn: { f: "#fff1e5", a: "#a44b09", w: 2, t: "#a44b09" },
+  danger: { f: "#ffdadf", a: "#c32f3e", w: 2.5, t: "#c32f3e" },
+  none: { f: "none", a: "#98a6b6", w: 1, t: "#65717f" },
 };
 const level = (d) => (d == null ? "none" : d < DANGER ? "danger" : d <= WARN ? "warn" : "safe");
 // Places the model's channel numbers at the position they are declared in; wording only.
@@ -163,13 +163,13 @@ function drawChassisFrame(p) {
     h: 2 * (halfY + range * PX),
   }));
   const ring = rings
-    .map((r) => `<rect x="${r.x.toFixed(1)}" y="${r.y.toFixed(1)}" width="${r.w.toFixed(1)}" height="${r.h.toFixed(1)}" rx="${(r.w * 0.28).toFixed(1)}" fill="none" stroke="rgba(255,255,255,.14)" stroke-dasharray="2 5"/>`)
+    .map((r) => `<rect x="${r.x.toFixed(1)}" y="${r.y.toFixed(1)}" width="${r.w.toFixed(1)}" height="${r.h.toFixed(1)}" rx="${(r.w * 0.28).toFixed(1)}" fill="none" stroke="#c6d0da" stroke-dasharray="2 5"/>`)
     .join("");
-  const ringLabels = `<text x="${(cx + rings[1].w / 2 + 3).toFixed(1)}" y="${cy - 6}" font-size="11" fill="rgba(255,255,255,.5)">0.5</text>`
-    + `<text x="${(cx + rings[1].w / 2 + 3).toFixed(1)}" y="${cy + 12}" font-size="11" fill="rgba(255,255,255,.5)">1.0 m</text>`;
+  const ringLabels = `<text x="${(cx + rings[1].w / 2 + 3).toFixed(1)}" y="${cy - 6}" font-size="11" fill="#65717f">0.5</text>`
+    + `<text x="${(cx + rings[1].w / 2 + 3).toFixed(1)}" y="${cy + 12}" font-size="11" fill="#65717f">1.0 m</text>`;
   return `<g id="plan-frame">${ring}${ringLabels}
-    <rect x="${(cx - halfX).toFixed(1)}" y="${(cy - halfY).toFixed(1)}" width="${(2 * halfX).toFixed(1)}" height="${(2 * halfY).toFixed(1)}" rx="${Math.min(halfX, halfY) * 0.27}" fill="rgba(255,255,255,.06)" stroke="rgba(255,255,255,.35)" stroke-width="1.2"/>
-    <path d="M${cx - 8} ${cy - halfY + 13}L${cx} ${cy - halfY + 6}L${cx + 8} ${cy - halfY + 13}" fill="none" stroke="rgba(255,255,255,.6)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="${(cx - halfX).toFixed(1)}" y="${(cy - halfY).toFixed(1)}" width="${(2 * halfX).toFixed(1)}" height="${(2 * halfY).toFixed(1)}" rx="${Math.min(halfX, halfY) * 0.27}" fill="#e9edf0" stroke="#8494a6" stroke-width="1.2"/>
+    <path d="M${cx - 8} ${cy - halfY + 13}L${cx} ${cy - halfY + 6}L${cx + 8} ${cy - halfY + 13}" fill="none" stroke="#36414c" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
   </g>`;
 }
 
@@ -186,9 +186,9 @@ function renderChassis(c, geo) {
     const d = c.sonar[i];
     const lv = level(d), st = ST[lv];
     const L = (d == null ? 1 : Math.min(d, MAXM)) * PX, hx = (L * 0.3746).toFixed(1), hy = (L * 0.9272).toFixed(1);
-    s += `<g transform="translate(${q.x.toFixed(1)} ${q.y.toFixed(1)}) rotate(${q.rot.toFixed(1)})"><path d="M0 0L-${hx} -${hy}A${L} ${L} 0 0 1 ${hx} -${hy}Z" fill="${st.f}"${lv === "none" ? ' stroke="rgba(255,255,255,.3)" stroke-dasharray="3 4"' : ""}/>`;
+    s += `<g transform="translate(${q.x.toFixed(1)} ${q.y.toFixed(1)}) rotate(${q.rot.toFixed(1)})"><path d="M0 0L-${hx} -${hy}A${L} ${L} 0 0 1 ${hx} -${hy}Z" fill="${st.f}"${lv === "none" ? ' stroke="#98a6b6" stroke-dasharray="3 4"' : ""}/>`;
     if (lv !== "none") s += `<path d="M-${hx} -${hy}A${L} ${L} 0 0 1 ${hx} -${hy}" fill="none" stroke="${st.a}" stroke-width="${st.w}" stroke-linecap="round"${lv === "danger" ? ' class="beam-danger"' : ""}/>`;
-    s += '<circle r="2" fill="rgba(255,255,255,.45)"/></g>';
+    s += '<circle r="2" fill="#36414c"/></g>';
     // The fan points along the beam: after rotate(rot) the up vector maps to (sin, -cos).
     const radians = (q.rot * Math.PI) / 180;
     const reach = L + 14;
@@ -203,12 +203,12 @@ function renderChassis(c, geo) {
   $("wheels").innerHTML = wheels.map((q, i) => {
     const deg = c.steer_deg[i];
     const lx = q.x < CENTRE.x ? q.x - 26 : q.x + 26;
-    return `<g transform="translate(${q.x.toFixed(1)} ${q.y.toFixed(1)}) rotate(${deg == null ? 0 : -deg})"><rect x="-6.5" y="-18" width="13" height="36" rx="4.5" fill="rgba(0,0,0,.35)" stroke="rgba(255,255,255,.7)" stroke-width="1.2"/><line x1="0" y1="-12" x2="0" y2="-26" stroke="#a99bff" stroke-width="1.6" stroke-linecap="round"/></g><text x="${lx.toFixed(1)}" y="${(q.y + 4).toFixed(1)}" text-anchor="middle" font-size="12" fill="rgba(255,255,255,.5)">${fix(deg, 0)}°</text>`;
+    return `<g transform="translate(${q.x.toFixed(1)} ${q.y.toFixed(1)}) rotate(${deg == null ? 0 : -deg})"><rect x="-6.5" y="-18" width="13" height="36" rx="4.5" fill="#65717f" stroke="#36414c" stroke-width="1.2"/><line x1="0" y1="-12" x2="0" y2="-26" stroke="#235ee9" stroke-width="1.6" stroke-linecap="round"/></g><text x="${lx.toFixed(1)}" y="${(q.y + 4).toFixed(1)}" text-anchor="middle" font-size="12" fill="#65717f">${fix(deg, 0)}°</text>`;
   }).join("");
   const known = c.vx != null && c.vy != null;
   const v = known ? Math.hypot(c.vx, c.vy) : null;
   const heading = known ? (-Math.atan2(c.vy, c.vx) * 180) / Math.PI : 0;
-  $("vel").innerHTML = `<g transform="translate(${CENTRE.x} ${CENTRE.y}) rotate(${heading.toFixed(1)})">${v ? '<line x1="0" y1="0" x2="0" y2="-30" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/><path d="M-4.5 -28L0 -38L4.5 -28Z" fill="#fff"/>' : ""}<circle r="2.5" fill="#fff"/></g>`;
+  $("vel").innerHTML = `<g transform="translate(${CENTRE.x} ${CENTRE.y}) rotate(${heading.toFixed(1)})">${v ? '<line x1="0" y1="0" x2="0" y2="-30" stroke="#1b242b" stroke-width="1.5" stroke-linecap="round"/><path d="M-4.5 -28L0 -38L4.5 -28Z" fill="#1b242b"/>' : ""}<circle r="2.5" fill="#1b242b"/></g>`;
   $("speed").textContent = fix(v, 2);
   $("twist").textContent = `vx ${fix(c.vx, 2)} · vy ${fix(c.vy, 2)} · ω ${fix(c.wz, 2)}`;
   let near = -1;

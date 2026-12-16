@@ -12,11 +12,11 @@ export class TcpOverlay {
     this.geometry = new THREE.BufferGeometry();
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
     this.geometry.setDrawRange(0, 0);
-    this.trail = new THREE.Line(this.geometry, new THREE.LineBasicMaterial({color: 0x62d9ff}));
+    this.trail = new THREE.Line(this.geometry, new THREE.LineBasicMaterial({color: 0x008399}));
     this.trail.frustumCulled = false;
     this.group.add(this.trail);
     this.marker = new THREE.Mesh(new THREE.SphereGeometry(.007, 12, 8),
-      new THREE.MeshBasicMaterial({color: 0xffffff, depthTest: false, depthWrite: false, toneMapped: false}));
+      new THREE.MeshBasicMaterial({color: 0x087753, depthTest: false, depthWrite: false, toneMapped: false}));
     this.marker.renderOrder = 17;
     this.group.add(this.marker);
     this.axes = new THREE.AxesHelper(.05); this.group.add(this.axes);
@@ -68,7 +68,7 @@ export class TcpOverlay {
     if (preview && reachVisible(preview, this.state, performance.now())) {
       const origin = new THREE.Vector3(...preview.origin_mm.map(v => v/1000));
       for (const ray of preview.rays) {
-        const color = {x: 0xff6670, y: 0x65ffa0, z: 0x63c6ff}[ray.axis[0]];
+        const color = {x: 0xc32f3e, y: 0x087753, z: 0x235ee9}[ray.axis[0]];
         const end = origin.clone().addScaledVector(new THREE.Vector3(...ray.direction), ray.length_mm/1000);
         // WebGL ignores wide LineBasicMaterial lines on common drivers. Draw
         // actual beam geometry so the rays remain visible in the whole model.
@@ -98,7 +98,7 @@ export class TcpOverlay {
         if (ray.length_mm < 1) continue;
         const canvas = document.createElement('canvas'); canvas.width = 384; canvas.height = 64;
         const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#101719dc'; ctx.fillRect(0, 0, 384, 64);
+        ctx.fillStyle = '#fffffff2'; ctx.fillRect(0, 0, 384, 64);
         ctx.font = 'bold 28px sans-serif'; ctx.fillStyle = new THREE.Color(color).getStyle();
         ctx.fillText(`${ray.axis.toUpperCase()} ${ray.capped ? '≥' : '≈'}${ray.length_mm.toFixed(1)} mm`, 10, 43);
         const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;

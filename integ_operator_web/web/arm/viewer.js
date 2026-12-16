@@ -11,7 +11,7 @@ THREE.Cache.enabled = false;
 
 // Same body material and lighting as the status page's whole-robot view.
 const MEASURED = { color: 0x7a8696, metalness: 0.4, roughness: 0.45 };
-const GHOST = { color: 0xa99bff, transparent: true, opacity: 0.38, depthWrite: false };
+const GHOST = { color: 0x235ee9, transparent: true, opacity: 0.38, depthWrite: false };
 
 export class ArmViewer {
   constructor(container) {
@@ -28,15 +28,14 @@ export class ArmViewer {
     this.needsDraw = true;
     this.controls.addEventListener('change', () => { this.needsDraw = true; });
     this.tcp = new TcpOverlay(this.scene, () => { this.needsDraw = true; });
-    this.scene.add(new THREE.HemisphereLight(0xd8d3f5, 0x101323, 1.6));
+    this.scene.add(new THREE.HemisphereLight(0xe6e9ed, 0x36414c, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 1.8);
     key.position.set(2.5, -2.5, 4);
     this.scene.add(key);
-    const rim = new THREE.DirectionalLight(0x7cc4ff, 1.4);
+    const rim = new THREE.DirectionalLight(0x81aff8, 1.4);
     rim.position.set(-3, 3, 1.5);
     this.scene.add(rim);
-    // Violet fill and blue rim reflect the original console palette on the metal.
-    const fill = new THREE.DirectionalLight(0xa99bff, 1.15);
+    const fill = new THREE.DirectionalLight(0x235ee9, 1.15);
     fill.position.set(3, 2, 2);
     this.scene.add(fill);
     this.scene.add(floorRings());
@@ -165,10 +164,10 @@ function floorRings() {
     group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
       new THREE.LineBasicMaterial({ color, transparent: true, opacity })));
   };
-  ring(0.55, 0x7cc4ff, 0.9);
-  for (const radius of [0.85, 1.3, 1.9]) ring(radius, 0x2b3340, 1);
+  ring(0.55, 0x81aff8, 0.9);
+  for (const radius of [0.85, 1.3, 1.9]) ring(radius, 0xdce1e6, 1);
   const cross = [[-1.9, 0], [1.9, 0], [0, -1.9], [0, 1.9]].map(([x, y]) => new THREE.Vector3(x, y, 0.002));
   group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cross),
-    new THREE.LineBasicMaterial({ color: 0x2b3340 })));
+    new THREE.LineBasicMaterial({ color: 0xdce1e6 })));
   return group;
 }

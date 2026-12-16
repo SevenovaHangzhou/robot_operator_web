@@ -1,69 +1,62 @@
 /* Chassis page. Shared tokens, surfaces, header, controls and login: common/base.css. */
 
-/* Drive colour: lavender in the leisure gear, orange in the sport gear. Safety colours never change. */
-body { --drive: var(--lav); --drive-glow: rgba(169,155,255,.18); --drive-hi: #e4dfff; }
-body.sport { --drive: var(--orange); --drive-glow: rgba(232,186,118,.18); --drive-hi: #ffe2bd; }
+body { --drive: var(--accent); --drive-soft: var(--accent-soft); }
+body.sport { --drive: var(--orange); --drive-soft: var(--warn-soft); }
 
-.drive-layout { flex: 1; min-height: 0; padding: 16px 18px 18px; display: grid; grid-template-columns: minmax(0, 1fr) 500px; gap: 16px; }
-.side { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+.drive-layout { flex: 1; min-height: 0; padding: 12px 18px 18px; display: grid; grid-template-columns: minmax(0, 1fr) 500px; gap: 12px; }
+.side { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; }
+.side > .card { min-height: min-content; }
 .mono { font-family: var(--mono); font-size: 12px; color: var(--t2); }
-kbd { display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 8px; font-family: var(--sans); font-size: 12px;
-  color: var(--t2); background: rgba(255,255,255,.06); border: 1px solid var(--hair); box-shadow: inset 0 -2px 0 rgba(0,0,0,.35); }
+kbd { display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 5px; font-family: var(--sans); font-size: 12px;
+  color: var(--t2); background: var(--background); border: 1px solid var(--line); }
 
 /* drive card */
 .drive { overflow: hidden; }
 #gear-tag { color: var(--drive); font-weight: 500; }
 .pad { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: clamp(20px, 4vw, 64px); }
 .stick { --size: min(56vh, 40vw, 560px); position: relative; flex: none; width: var(--size); height: var(--size); border-radius: 50%; touch-action: none;
-  background: radial-gradient(circle at 50% 50%, rgba(255,255,255,.07), rgba(255,255,255,.015) 62%, rgba(0,0,0,.18) 100%);
-  border: 1px solid var(--hair); box-shadow: inset 0 1px 0 rgba(255,255,255,.12), inset 0 24px 60px rgba(0,0,0,.35); }
-.stick .ring { position: absolute; border-radius: 50%; border: 1px dashed rgba(255,255,255,.12); pointer-events: none; }
+  background: #f7f9fb; border: 1px solid #bcc8d4; }
+.stick .ring { position: absolute; border-radius: 50%; border: 1px dashed #b6c3d1; pointer-events: none; }
 .stick .r1 { inset: 17%; }
-.stick .r2 { inset: 40%; border-style: solid; border-color: rgba(255,255,255,.08); }
-.stick .cross { position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(rgba(255,255,255,.06), rgba(255,255,255,.06)) center / 1px 100% no-repeat,
-              linear-gradient(rgba(255,255,255,.06), rgba(255,255,255,.06)) center / 100% 1px no-repeat; }
+.stick .r2 { inset: 40%; border-style: solid; }
+.stick .cross { position: absolute; inset: 11%; pointer-events: none; }
+.cross::before, .cross::after { content: ''; position: absolute; background: var(--line); }
+.cross::before { top: 50%; width: 100%; height: 1px; }
+.cross::after { left: 50%; width: 1px; height: 100%; }
 .axis { position: absolute; font-size: 12px; color: var(--t3); pointer-events: none; }
 .axis-x { top: 12px; left: 50%; transform: translateX(-50%); }
 .axis-y { left: 14px; top: 50%; transform: translateY(-50%); }
 .stick-knob { position: absolute; left: 50%; top: 50%; width: 30%; height: 30%; margin: -15% 0 0 -15%; border-radius: 50%; pointer-events: none; will-change: transform;
-  background: radial-gradient(circle at 36% 30%, var(--drive-hi) 0%, var(--drive) 52%, color-mix(in srgb, var(--drive) 60%, #000) 100%);
-  box-shadow: 0 0 40px var(--drive-glow), inset 0 -6px 14px rgba(0,0,0,.25); transition: background .3s, box-shadow .3s; }
+  background: var(--drive); border: 6px solid var(--drive-soft); transition: background .15s; }
 .stick.disabled { pointer-events: none; }
-.stick.disabled .stick-knob { background: radial-gradient(circle at 36% 30%, rgba(255,255,255,.32), rgba(255,255,255,.1)); box-shadow: none; }
-/* Sport gear: a slow light ring around the pad. */
-.stick::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .4s;
-  background: conic-gradient(from 0deg, transparent 0deg, var(--drive) 70deg, transparent 140deg, transparent 180deg, var(--drive) 250deg, transparent 320deg);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px)); }
-body.sport .stick::after { opacity: .4; }
-body.sport .stick.disabled::after { opacity: .2; animation-play-state: paused; }
-@keyframes spin { to { transform: rotate(360deg); } }
+.stick.disabled .stick-knob { background: #aab8c6; border-color: var(--nav-current); }
+body.sport .stick { outline: 2px solid var(--drive); outline-offset: 4px; }
+body.sport .stick.disabled { outline-color: #efbf96; }
 
 .yaw-btn { flex: none; width: 88px; height: 88px; border-radius: 50%; display: grid; place-items: center; align-content: center; gap: 2px; cursor: pointer; touch-action: none;
-  color: var(--t1); background: rgba(255,255,255,.07); border: 1px solid var(--hair); box-shadow: inset 0 1px 0 rgba(255,255,255,.12);
-  transition: background .12s, box-shadow .12s, color .12s; }
+  color: var(--drive); background: var(--drive-soft); border: 1px solid var(--line);
+  transition: background .12s, color .12s; }
+.yaw-btn:hover:enabled { border-color: var(--drive); }
 .yaw-btn svg { width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .yaw-btn span { font-size: 12px; color: var(--t3); }
-.yaw-btn.pressed { background: var(--drive); color: var(--ink); box-shadow: 0 0 30px var(--drive-glow); }
-.yaw-btn.pressed span { color: var(--ink); }
+.yaw-btn.pressed, .yaw-btn.pressed:hover { background: var(--drive); color: white; }
+.yaw-btn.pressed span { color: white; }
 .yaw-btn:disabled { opacity: .35; cursor: not-allowed; }
 
 .readout { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--hair); padding-top: 14px; }
 .readout > div + div { border-left: 1px solid var(--hair); padding-left: 22px; }
-.readout .big { font-size: 40px; }
 
 /* control card */
-.control { gap: 16px; }
-.wide { width: 100%; height: 52px; font-size: 16px; border-radius: 14px; }
+.control { gap: 12px; }
+.wide { width: 100%; height: 52px; font-size: 15px; }
 .group { display: grid; gap: 8px; }
 .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.actions .btn { height: 56px; font-size: 15px; border-radius: 14px; }
-.actions kbd { min-width: 0; height: 22px; background: rgba(0,0,0,.14); color: inherit; border-color: rgba(0,0,0,.2); box-shadow: none; }
-body.sport .segment button.active { background: var(--orange); color: var(--ink); box-shadow: 0 0 18px rgba(255,166,61,.45); }
+.actions .btn { height: 56px; font-size: 15px; }
+.actions kbd { min-width: 0; height: 22px; background: transparent; color: inherit; border-color: #ffffff80; }
+body.sport .segment button.active { background: var(--warn-soft); color: var(--orange); }
 
 /* keyboard card */
-.keys { flex: none; gap: 16px; }
+.keys { flex: none; gap: 12px; }
 .keymap { display: grid; grid-template-columns: auto auto 1fr; align-items: end; gap: 28px; margin-top: 4px; }
 .cluster { display: grid; gap: 6px; justify-items: center; }
 .cluster:first-child { grid-template-columns: repeat(3, 34px); grid-template-areas: ". w ." "a s d" "l l l"; }
@@ -81,7 +74,7 @@ body.sport .segment button.active { background: var(--orange); color: var(--ink)
 .command { flex: 1; gap: 12px; }
 #moving.on { color: var(--drive); }
 .rows { margin: 0; display: grid; }
-.rows > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
+.rows > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--hair); }
 .rows dt { color: var(--t3); font-size: 12px; }
 .rows dd { margin: 0; text-align: right; }
 .result { margin: auto 0 0; min-height: 1.5em; color: var(--t2); font-size: 13px; overflow-wrap: anywhere; }
@@ -91,11 +84,9 @@ body.sport .segment button.active { background: var(--orange); color: var(--ink)
 /* Laptop screens: the same shrink steps as the status page. */
 @media (max-width: 1700px) {
   .drive-layout { grid-template-columns: minmax(0, 1fr) 420px; }
-  .bar { gap: 14px; padding: 0 16px; }
-  .brand-name { font-size: 18px; }
+  .bar { gap: 14px; }
   .status-pill { height: 32px; }
   .card { padding: 14px 16px; }
-  .readout .big { font-size: 32px; }
   .yaw-btn { width: 72px; height: 72px; }
 }
 /* Tablets and phones: one column, the controls first. */
@@ -109,4 +100,15 @@ body.sport .segment button.active { background: var(--orange); color: var(--ink)
   .stick { --size: min(70vw, 420px); }
   .readout .big { font-size: 26px; }
 }
-@media (prefers-reduced-motion: reduce) { body.sport .stick::after { animation: none; } }
+@media (max-width: 700px) {
+  .drive-layout { padding: 12px; grid-template-columns: minmax(0, 1fr); }
+  .card { padding: 14px 12px; }
+  .pad { gap: 8px; margin: 14px 0; }
+  .yaw-btn { width: 52px; height: 52px; gap: 0; }
+  .yaw-btn svg { width: 22px; height: 22px; }
+  .stick { --size: min(70vw, 420px, calc(100vw - 170px)); }
+  .readout > div + div { padding-left: 8px; }
+  .readout .big { font-size: 21px; }
+  .readout .big small { display: block; margin: 0; font-size: 12px; }
+  .actions .btn { padding-inline: 5px; font-size: 14px; }
+}
