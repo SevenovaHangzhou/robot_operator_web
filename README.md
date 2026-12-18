@@ -54,6 +54,7 @@ RT-Control 内部接口（不进公共仓库；行为以 `compat.yaml` 固定的
 | `/enable_manager/get_parameters`（`motion_groups`、`<组>.motion_joints`）、`/<enable_manager>/<组>/confirm_standstill` | 机械臂所在运动组的关节、停稳确认 |
 | `/<controller>/controller_state`、`/<controller>/query_state`、FJT `/_action/status` | 手臂轨迹执行状态 |
 | 诊断条目 `/robot/rt_control/enable_manager` | 使能状态与阶段 |
+| `/plc/io_state`（`rt_control_interfaces/PlcIoState`） | `--vacuum-ros` 模式下仅订阅泵阀、压力、有效位和原始错误。类型由配套 robot_driver 安装提供，控制仍经 `/rt/vacuum/{pump,left_valve,right_valve}/set_enabled`。 |
 | `/plc_io_modbus/battery/{left,right}/{power_off,replaced}`（`std_srvs/Trigger`）、`/plc_io_modbus/battery/power_off_state`（JSON 字符串，transient_local） | 电池 Key 断开与已更换确认；守卫由 PLC 节点执行（ELECTRI-273） |
 
 ## Yomk 控制台

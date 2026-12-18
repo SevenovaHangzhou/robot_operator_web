@@ -77,6 +77,15 @@ body[data-control-mode="cartesian"] .cartesian-legend { display: inline; }
 #gear-select { min-width: 150px; }
 
 /* vacuum */
+#vacuum-message { overflow-wrap: anywhere; }
+#vacuum-health:not([hidden]) {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr));
+  gap: 8px 20px; margin: 12px 0; font-size: 12px; color: var(--t2);
+}
+#vacuum-health div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; }
+#vacuum-health div:last-child { grid-column: 1 / -1; }
+#vacuum-health dd { margin: 0; color: var(--t1); font-variant-numeric: tabular-nums; }
+#vacuum-health dd.warn { color: var(--amber, #ffba63); }
 .vacuum-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .vacuum-buttons button { height: auto; display: grid; gap: 4px; padding: 12px 6px; border-radius: 14px; }
 .vacuum-buttons button span { color: var(--t2); font-size: 12px; }

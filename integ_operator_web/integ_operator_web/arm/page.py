@@ -211,6 +211,8 @@ class ArmPage:
     # ------------------------------------------------------------------ WebSocket
     async def _on_shutdown(self, _app: web.Application) -> None:
         self.console.stop()
+        if hasattr(self._vacuum, 'close'):
+            await asyncio.get_running_loop().run_in_executor(None, self._vacuum.close)
         for ws in list(self._sockets):
             await ws.close(code=1001, message=b"server shutdown")
 

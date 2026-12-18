@@ -97,7 +97,10 @@ def main(argv=None) -> int:
     parser.add_argument("--robot-id", default="", help="部署声明的机器标识，用于位姿兼容性核对")
     parser.add_argument("--head-config", type=Path, default=share / "config/head.yaml")
     parser.add_argument("--joint-state-topic", default="/joint_states")
-    parser.add_argument(
+    vacuum = parser.add_mutually_exclusive_group()
+    vacuum.add_argument('--vacuum-ros', action='store_true',
+                        help='use the supervised ROS PLC adapter in place of the installed script')
+    vacuum.add_argument(
         "--vacuum-script",
         type=Path,
         default=Path.home() / ".local/bin/vacuum",
@@ -174,6 +177,7 @@ def main(argv=None) -> int:
                     "poses": args.poses,
                     "joint_state_topic": args.joint_state_topic,
                     "vacuum_script": args.vacuum_script,
+                    "vacuum_ros": args.vacuum_ros,
                     "view_model_share": view_share,
                     "view_model_file": view_file,
                     "prepared_meshes": prepared_meshes,

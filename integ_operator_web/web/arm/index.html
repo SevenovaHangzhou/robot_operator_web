@@ -120,6 +120,14 @@
           <button type="button" data-vacuum="right" disabled><span>右臂阀</span><strong>未知</strong><small>等待读取</small></button>
         </div>
         <p id="vacuum-message" class="hint" role="status" aria-live="polite">登录后读取开关状态</p>
+        <dl id="vacuum-health" hidden>
+          <div><dt>ROS 2 订阅</dt><dd data-channel="subscription"></dd></div>
+          <div><dt>数字量</dt><dd data-channel="digital"></dd></div>
+          <div><dt>模拟量</dt><dd data-channel="analog"></dd></div>
+          <div><dt>左压力</dt><dd data-channel="left"></dd></div>
+          <div><dt>右压力</dt><dd data-channel="right"></dd></div>
+          <div><dt>上次有效接收</dt><dd id="vacuum-last-valid"></dd></div>
+        </dl>
         <p class="hint">三个开关独立控制；开启状态不代表已吸附。</p>
       </details>
 

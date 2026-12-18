@@ -91,7 +91,11 @@ Yomk 服务边界、构建依赖和 `--view-mesh-cache` 显示缓存见 [Yomk �
 点击已关闭的按钮开启对应输出，点击已开启的按钮关闭；三个开关不自动联动。
 开启状态不代表已建立真空或吸附成功；压力读数独立显示，不参与负载判断或开关联动。
 
-后端复用现场用户安装的 `~/.local/bin/vacuum`，可通过 `--vacuum-script` 指定可信脚本。
+生产 ROS 2 PLC 部署可在 `OPERATOR_WEB_EXTRA_ARGS` 中显式选择 `--vacuum-ros`，与 `--vacuum-script` 互斥。此模式从配套 robot_driver 环境导入 `rt_control_interfaces.msg.PlcIoState`，使用独立 executor 和进程已有 ROS 上下文。订阅异常后按 1 至 30 秒退避重建，故障期间清空输出，直到收到新鲜有效样本。接收超时只标记无效，保留订阅等待下一帧。恢复从不重发请求。写操作仅调用 `SetEnabled`，沿用控制权、动作互斥和 PLC 联锁。
+
+`GET /api/arm/vacuum` 的 `diagnostics` 分别给出订阅、数字量回读、模拟量两路读寄存器是否完成和左右压力是否有效。数字量回读异常也可能来自双泵状态不一致。模拟量未启用时按未启用显示。超过 1 秒无样本时各通道显示未知。`last_valid_at` 是本次进程最后有效接收的 UTC 时间，浏览器按本地时区显示。`message` 保留驱动错误。驱动侧可在启动日志查找 `/plc/io_state fault` 和 `recovered` 快照。旧驱动不一定给出错误来源。
+
+未选择此模式时，后端复用现场用户安装的 `~/.local/bin/vacuum`，可通过 `--vacuum-script` 指定可信脚本。
 脚本不存在时显示“未配置”，不访问设备；页面启动及轮询仅读取状态，不写输出。
 此入口为本次现场临时 IO 操作，不替代主分支的公共真空接口及完整真空业务联锁。
 
