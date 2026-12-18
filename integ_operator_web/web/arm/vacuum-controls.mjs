@@ -1,4 +1,7 @@
 // Manual IO controls. Polling is read-only; only a click sends an explicit target.
+const labels = {ok: '正常', disabled: '未启用', invalid: '无效', fault: '异常',
+  waiting: '等待首帧', stale: '超时', restarting: '恢复中', stopped: '已停止'};
+
 export class VacuumControls {
   // send(body) issues the write over the page WebSocket; reads poll GET /api/arm/vacuum.
   constructor(root, send) {
@@ -7,6 +10,8 @@ export class VacuumControls {
     this.buttons = [...root.querySelectorAll('[data-vacuum]')];
     this.chip = root.querySelector('#vacuum-chip');
     this.message = root.querySelector('#vacuum-message');
+    this.health = root.querySelector('#vacuum-health');
+    this.lastValid = null;
     this.document = null;
     this.access = null;
     this.receivedAt = 0;
@@ -70,6 +75,10 @@ export class VacuumControls {
       // An older GET must not overwrite the outcome of a newer button click.
       if (!this.pending && revision === this.revision) {
         this.document = data;
+        if (this.lastMessage.startsWith('无法读取开关状态')) {
+          this.lastMessage = '';
+          this.failed = false;
+        }
         this.receivedAt = performance.now();
       }
     } catch (error) {
@@ -134,8 +143,24 @@ export class VacuumControls {
     this.chip.className = `tag ${fresh ? 'ok' : 'warn'}`;
     const accessMessage = !this.access ? '等待操作台连接' : this.access.lease !== 'you'
       ? '获取控制权后可操作' : !this.allowed() ? '等待当前运动、序列或使能操作结束' : '';
-    this.message.textContent = this.pending ? '正在切换开关并读取确认…'
+    const expired = this.document && performance.now() - this.receivedAt >= 3000;
+    if (this.health && (this.document?.diagnostics || !this.health.hidden)) {
+      this.health.hidden = false;
+      const states = !expired && this.document?.diagnostics;
+      for (const value of this.health.querySelectorAll('[data-channel]')) {
+        const state = states?.[value.dataset.channel];
+        value.textContent = labels[state] || '未知';
+        value.classList.toggle('warn', ['fault', 'invalid', 'stale', 'restarting', 'stopped'].includes(state));
+      }
+      if (this.document?.diagnostics) this.lastValid = this.document.last_valid_at;
+      this.health.querySelector('#vacuum-last-valid').textContent = this.lastValid
+        ? new Date(this.lastValid).toLocaleString('zh-CN', {hour12: false}) : '尚无记录';
+    }
+    const message = this.pending ? '正在切换开关并读取确认…'
+      : expired ? '网页状态更新超时，请检查操作台连接'
       : this.document?.message || this.lastMessage || accessMessage || '点击按钮切换对应开关';
-    this.message.className = this.failed ? 'hint error' : 'hint';
+    if (this.message.textContent !== message) this.message.textContent = message;
+    this.message.className = this.failed || expired || (this.document?.diagnostics && !fresh)
+      ? 'hint error' : 'hint';
   }
 }
