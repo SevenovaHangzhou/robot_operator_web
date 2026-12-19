@@ -19,6 +19,7 @@ export class VacuumSpeedControls {
       button.addEventListener('click', () => this.apply(button.dataset.speedApply));
     }
     this.render();
+  }
 
   start() {
     if (this.started) return;
