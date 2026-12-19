@@ -119,7 +119,22 @@
           <button type="button" data-vacuum="left" disabled><span>左臂阀</span><strong>未知</strong><small>等待读取</small></button>
           <button type="button" data-vacuum="right" disabled><span>右臂阀</span><strong>未知</strong><small>等待读取</small></button>
         </div>
-        <p id="vacuum-message" class="hint" role="status" aria-live="polite">登录后读取开关状态</p>
+        <div id="vacuum-speed-controls" class="vacuum-speed-controls" hidden>
+          <fieldset>
+            <legend>左泵调速</legend>
+            <label for="vacuum-speed-left">电压</label>
+            <input id="vacuum-speed-left" data-speed="left" type="range" name="left_pump_voltage" min="0" max="5" step="0.1" value="0" aria-describedby="vacuum-speed-left-value">
+            <output id="vacuum-speed-left-value" data-speed-value="left" for="vacuum-speed-left">0.0 V</output>
+            <button type="button" data-speed-apply="left">应用左泵</button>
+          </fieldset>
+          <fieldset>
+            <legend>右泵调速</legend>
+            <label for="vacuum-speed-right">电压</label>
+            <input id="vacuum-speed-right" data-speed="right" type="range" name="right_pump_voltage" min="0" max="5" step="0.1" value="0" aria-describedby="vacuum-speed-right-value">
+            <output id="vacuum-speed-right-value" data-speed-value="right" for="vacuum-speed-right">0.0 V</output>
+            <button type="button" data-speed-apply="right">应用右泵</button>
+          </fieldset>
+        </div>
         <p class="hint">三个开关独立控制；开启状态不代表已吸附。</p>
       </details>
 
