@@ -98,6 +98,8 @@ def main(argv=None) -> int:
     parser.add_argument("--head-config", type=Path, default=share / "config/head.yaml")
     parser.add_argument("--joint-state-topic", default="/joint_states")
     parser.add_argument(
+        "--vacuum-ros", action="store_true", help="use the ROS PLC vacuum and speed interface")
+    parser.add_argument(
         "--vacuum-script",
         type=Path,
         default=Path.home() / ".local/bin/vacuum",
@@ -173,6 +175,7 @@ def main(argv=None) -> int:
                     "robot_id": args.robot_id,
                     "poses": args.poses,
                     "joint_state_topic": args.joint_state_topic,
+                    "vacuum_ros": args.vacuum_ros,
                     "vacuum_script": args.vacuum_script,
                     "view_model_share": view_share,
                     "view_model_file": view_file,

@@ -125,6 +125,7 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
     from .arm.jog import JogPage
     from .arm.ros_bridge import RosBridge, spin_in_background
     from .arm.vacuum_control import VacuumControl
+    from .arm.ros_vacuum import RosVacuum
 
     config = config_from_mapping(yaml.safe_load(arm["config"].read_text(encoding="utf-8")))
     bridge = RosBridge(arm["joint_state_topic"])
@@ -135,6 +136,8 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
         from .arm.rolling_output import RollingOutput
         console.jog_output = RollingOutput(console, bridge, Sender(100))
     spin_in_background(bridge)
+    vacuum = RosVacuum() if arm.get('vacuum_ros') else (
+        VacuumControl(arm['vacuum_script']) if arm['vacuum_script'].is_file() else None)
     page = ArmPage(
         console,
         sessions,
@@ -147,7 +150,7 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
         view_model_share=arm["view_model_share"],
         view_model_file=arm["view_model_file"],
         view_meshes=arm.get("prepared_meshes"),
-        vacuum=VacuumControl(arm["vacuum_script"]) if arm["vacuum_script"].is_file() else None,
+        vacuum=vacuum,
         battery_keys=bridge.battery_keys,
     )
     return page, JogPage(page, settings=arm.get('jog_settings'),
