@@ -22,6 +22,7 @@
   <exec_depend>rclpy</exec_depend>
   <exec_depend>robot_interfaces_qos</exec_depend>
   <exec_depend>robot_rt_control_interfaces</exec_depend>
+  <exec_depend>rt_control_interfaces</exec_depend>
   <exec_depend>robot_system_interfaces</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>

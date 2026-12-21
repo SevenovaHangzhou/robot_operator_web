@@ -6,6 +6,7 @@ import { controlHoldersText } from "../control-holders.js";
 import { VacuumControls } from "./vacuum-controls.mjs";
 import { BatteryKeys } from "./battery-keys.mjs";
 import { VacuumPressure } from "./vacuum-pressure.mjs";
+import { VacuumSpeedControls } from "./vacuum-speed-controls.mjs";
 import { headControls } from "../head/app.js";
 import {canSwitch} from '../jog/reach-state.mjs';
 import {ControllerMode} from './controller-mode.mjs';
@@ -98,6 +99,7 @@ completionAudio.preload = 'auto';
 const completionSound = new CompletionSound(completionAudio, (message) => toast(message, true));
 const vacuumControls = new VacuumControls($("vacuum-panel"), (body) => post("/api/vacuum", body));
 const vacuumPressure = new VacuumPressure($("vacuum-pressure"));
+const vacuumSpeed = new VacuumSpeedControls($("vacuum-panel"), body => post("/api/vacuum_speed", body));
 const batteryKeys = new BatteryKeys($("battery-key-panel"), (body) => post("/api/battery_key", body));
 const head = headControls(
   $("head-controls"),
@@ -190,6 +192,7 @@ function disconnected() {
   controllerMode.update(null);
   completionSound.reset();
   vacuumControls.setAccess(null);
+  vacuumSpeed.setAccess(null);
   batteryKeys.setAccess(null);
   vacuumPressure.disconnect();
   setChip("conn-chip", "连接中断", "bad");
@@ -223,6 +226,7 @@ async function start() {
   if (location.hash === "#head-controls") $("head-controls").open = true;
   head.connect();
   vacuumControls.start();
+  vacuumSpeed.start();
   batteryKeys.start();
   viewer = viewer || new ArmViewer($("viewer"));
   openSocket();
@@ -725,6 +729,7 @@ function onStatus(status) {
   controllerMode.update(status, {cartesian: cartesianState});
   vacuumPressure.update(status.vacuum_pressure);
   vacuumControls.setAccess(status);
+  vacuumSpeed.setAccess(status);
   batteryKeys.setAccess(status);
   completionSound.update(status);
   const wasMoving = Boolean(state.status && state.status.moving);
