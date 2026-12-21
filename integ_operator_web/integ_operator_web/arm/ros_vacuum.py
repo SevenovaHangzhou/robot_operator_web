@@ -185,3 +185,20 @@ class RosVacuum:
             raise ConsoleError('vacuum_unconfirmed', '操作结果未确认，未重发，请核对实际输出') from exc
         finally:
             self.command.release()
+
+    def set_speed(self, pump, voltage):
+        from rt_control_interfaces.srv import SetVacuumSpeed
+
+        if pump not in ('left', 'right') or not isinstance(voltage, (int, float)):
+            raise ValueError('invalid pump speed request')
+        if not 0.0 <= float(voltage) <= 5.0:
+            raise ValueError('voltage must be within 0..5')
+        client = self.node.create_client(
+            SetVacuumSpeed, f'/rt/vacuum/{pump}_pump/set_speed')
+        if not client.service_is_ready():
+            raise ConsoleError('vacuum_speed_unavailable', 'PLC 调速服务未就绪')
+        response = client.call(SetVacuumSpeed.Request(voltage=float(voltage)))
+        if response is None or not response.accepted:
+            raise ConsoleError(
+                'vacuum_speed_rejected', response.error.message if response else '无服务结果')
+        return {'vacuum': self.status(), 'message': response.error.message}

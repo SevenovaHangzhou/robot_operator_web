@@ -40,7 +40,11 @@ RT-Control 操作网页：一个进程、一个端口，页面有状态（首页
 `/rt/enable`、`/rt/disable`、`/rt/reset_fault`、`/rt/capabilities`、`/rt/readiness`、`/diagnostics`、
 `/joint_states`、`/rt/base/odom`、`/rt/battery/{left,right}/state`、`/rt/ultrasonic/channel1..8/range`、
 `/rt/arms/set_control_mode`、`/rt/arms/rolling/state`、`/rt/arms/follow_joint_trajectory`、
-`/rt/vacuum/{left,right}/pressure`、`/rt/head/move`。
+网页只有在显式传入 `--vacuum-ros` 时才显示调速入口，旧脚本模式不启用。
+
+左泵调用 `/rt/vacuum/left_pump/set_speed`，右泵调用 `/rt/vacuum/right_pump/set_speed`，电压范围为 0–5 V。驱动负责将电压换算为模拟量寄存器并回读确认。调速请求复用操作台控制权，网页只提交用户输入，不包含自动降速或恢复策略。
+
+
 
 台架替代发送方（N-04、M-09 的约束里登记，与 Motion 互斥）：`/rt/base/cmd_vel`、
 `/rt/arms/rolling/target_batch`（经 `robot_interfaces_rolling_client`）。
