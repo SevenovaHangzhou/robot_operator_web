@@ -86,6 +86,17 @@ body[data-control-mode="cartesian"] .cartesian-legend { display: inline; }
 #vacuum-health div:last-child { grid-column: 1 / -1; }
 #vacuum-health dd { margin: 0; color: var(--t1); font-variant-numeric: tabular-nums; }
 #vacuum-health dd.warn { color: var(--amber, #ffba63); }
+#vacuum-speed-controls:not([hidden]) {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px;
+}
+#vacuum-speed-controls fieldset { min-width: 0; border: 1px solid var(--hair); border-radius: 10px; padding: 10px; }
+#vacuum-speed-controls legend { color: var(--t2); font-size: 12px; }
+#vacuum-speed-controls label { color: var(--t2); font-size: 12px; }
+#vacuum-speed-controls input[type="range"] { width: 100%; accent-color: var(--lime); }
+#vacuum-speed-controls output { color: var(--t1); font-variant-numeric: tabular-nums; }
+#vacuum-speed-controls button { min-height: 36px; width: 100%; margin-top: 8px; }
+@media (max-width: 560px) { #vacuum-speed-controls:not([hidden]) { grid-template-columns: 1fr; } }
+
 .vacuum-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .vacuum-buttons button { height: auto; display: grid; gap: 4px; padding: 12px 6px; border-radius: 14px; }
 .vacuum-buttons button span { color: var(--t2); font-size: 12px; }
