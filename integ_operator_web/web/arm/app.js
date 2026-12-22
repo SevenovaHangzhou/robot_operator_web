@@ -1,5 +1,5 @@
 // Arm console page. The server checks every command; this page only proposes targets.
-import { receivedSequencesUI } from "./received-sequences.mjs";
+import { experimentSpeed, receivedSequencesUI } from "./received-sequences.mjs";
 import { ArmViewer } from "./viewer.js";
 import { CompletionSound } from "./completion-sound.mjs";
 import { controlHoldersText } from "../control-holders.js";
@@ -573,7 +573,9 @@ function renderSequence() {
     label.className = "sequence-name";
     const speed = document.createElement("select");
     speed.setAttribute("aria-label", `第 ${index + 1} 段速度`);
-    speed.replaceChildren(...[...state.info.gears].sort((a, b) => a.velocity_deg_s - b.velocity_deg_s).map((gear) => {
+    const scoped = experimentSpeed(step, running, state.experimentPackage);
+    const choices = scoped ? [scoped] : [...state.info.gears].sort((a, b) => a.velocity_deg_s - b.velocity_deg_s);
+    speed.replaceChildren(...choices.map((gear) => {
       const option = document.createElement("option");
       option.value = gear.name;
       option.textContent = gear.label;

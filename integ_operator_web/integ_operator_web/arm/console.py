@@ -8,6 +8,7 @@ the browser only proposes targets.
 from __future__ import annotations
 
 import math
+import re
 import threading
 import time
 from typing import Callable, Mapping, Optional, Sequence
@@ -281,7 +282,8 @@ class ArmConsole(ArmLease):
                 reason = self._motion_ready()
                 if reason:
                     raise ConsoleError("not_ready", reason)
-                gear = self.config.gear(gear_name)
+                gear = (self._sequence_gear(gear_name, _sequence["workflow"])
+                        if _sequence is not None else self.config.gear(gear_name))
                 goal = self._check_target(target)
                 start = self._measured()
                 if _sequence is not None and _sequence.get("workflow"):
@@ -308,6 +310,18 @@ class ArmConsole(ArmLease):
         except PoseError as exc:
             raise ConsoleError("bad_pose", str(exc)) from exc
         return self.execute(session, dict(zip(self.joint_names, values)), gear_name, name)
+
+    def _sequence_gear(self, name: str, workflow) -> Gear:
+        """Only the verified package observer can provide a sequence-local gear."""
+        extra = getattr(workflow, "experiment_gears", {})
+        if name not in extra:
+            return self.config.gear(name)
+        gear = extra[name]
+        if (not re.fullmatch(r"exp_[a-zA-Z0-9_-]{1,60}", name)
+                or not isinstance(gear, Gear) or gear.name != name or gear.prismatic_limits is not None
+                or any(g.name == name for g in self.config.gears)):
+            raise ConsoleError("bad_gear", "实验专属档位无效，或与现场档位或移动轴限制冲突")
+        return gear
 
     def run_sequence(
         self, session: str, names: Sequence[str], gear_name: str, dwell_s: float = 0.0,
@@ -337,10 +351,12 @@ class ArmConsole(ArmLease):
             if (isinstance(dwell, bool) or not isinstance(dwell, (int, float))
                     or not math.isfinite(dwell) or dwell < 0):
                 raise ConsoleError("bad_dwell", f"第 {index} 段停留时间必须为非负有限秒数")
-            self.config.gear(step["gear"])
+            gear = self._sequence_gear(step["gear"], _workflow)
             normalized.append({"name": step["name"], "gear": step["gear"], "dwell_s": float(dwell)})
             if _workflow is not None:
                 normalized[-1]["target"] = dict(step["target"])
+                if gear.name in getattr(_workflow, "experiment_gears", {}):
+                    normalized[-1]["experiment_velocity_deg_s"] = math.degrees(gear.limits.velocity)
         names = [step["name"] for step in normalized]
         with self._lock:
             self._require_lease(session)
