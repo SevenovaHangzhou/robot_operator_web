@@ -1,8 +1,10 @@
 """Console admission checks, poses and Robot Model handling with a fake driver. No ROS."""
 
+from dataclasses import replace
 import math
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -555,6 +557,66 @@ def test_low_speed_sequence_advances_within_controller_point_budget(setup):
         jobs.pop(0)()
     assert console.status('s1')['sequence'] is None
     assert console.status('s1')['last_result'] == '序列完成（3 个位姿）'
+
+
+def test_received_speed_is_scoped_to_verified_sequence(setup):
+    console, driver, clock, jobs = _dwell_console(setup)
+    site = console.config
+    base = site.gear("leisure")
+    limits = replace(base.limits, velocity=math.radians(2.75))
+    gear = replace(base, name="exp_probe", limits=limits)
+    target = dict(zip(JOINTS, (0.0, 0.2)))
+    send = driver.send
+    events = []
+
+    def traced_send(*args, trace=None, **kwargs):
+        events.append(trace)
+        return send(*args, **kwargs)
+
+    driver.send = traced_send
+    observer = SimpleNamespace(
+        experiment_gears={gear.name: gear}, preflight=lambda: None, check_start=lambda actual: True,
+        step=lambda index: events.append(index), fixed_check=lambda actual: None,
+        for_submission=lambda: "verified", finish=lambda ok, message: events.append(ok),
+    )
+    console.run_sequence("s1", [], "", _workflow=observer, steps=[
+        {"name": "probe", "target": target, "gear": gear.name, "dwell_s": 0},
+    ])
+    step = console.status("s1")["sequence"]["steps"][0]
+    assert step["experiment_velocity_deg_s"] == pytest.approx(2.75)
+    expected = plan_move((0.5, 0.2), (0.0, 0.2), limits)
+    assert driver.sent[0][1][-1].time == pytest.approx(expected.duration)
+    _arrive(console, driver, clock, 0)
+    jobs.pop(0)()
+    assert events == [0, "verified", True]
+    assert console.config is site
+    for action in (lambda: console.goto_pose("s1", "B", gear.name),
+                   lambda: console.run_sequence("s1", ["B"], gear.name)):
+        with pytest.raises(ConsoleError) as exc:
+            action()
+        assert exc.value.code == "bad_gear"
+    assert len(driver.sent) == 1
+    console.run_sequence("s1", ["B"], "leisure")
+    assert "experiment_velocity_deg_s" not in console.status("s1")["sequence"]["steps"][0]
+    assert len(driver.sent) == 2 and events[-1] is None
+
+
+@pytest.mark.parametrize("case", ["shadow", "linear", "mismatch", "namespace"])
+def test_invalid_received_gear_rejects_all_steps_before_motion(setup, case):
+    console, driver, _, _ = _dwell_console(setup)
+    base = console.config.gear("leisure")
+    name = {"shadow": "leisure", "namespace": "probe"}.get(case, "exp_probe")
+    gear = replace(base, name="exp_other" if case == "mismatch" else name,
+                   prismatic_limits=base.limits if case == "linear" else None)
+    observer = SimpleNamespace(experiment_gears={name: gear})
+    target = dict(zip(JOINTS, (0.0, 0.2)))
+    with pytest.raises(ConsoleError) as exc:
+        console.run_sequence("s1", [], "", _workflow=observer, steps=[
+            {"name": "first", "target": target, "gear": "sport"},
+            {"name": "second", "target": target, "gear": name},
+        ])
+    assert exc.value.code == "bad_gear"
+    assert not driver.sent and console.status("s1")["sequence"] is None
 
 
 def test_sequence_uses_each_steps_speed_and_dwell_including_final(setup):
