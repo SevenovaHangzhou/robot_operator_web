@@ -6,6 +6,7 @@ import { controlHoldersText } from "../control-holders.js";
 import { VacuumControls } from "./vacuum-controls.mjs";
 import { BatteryKeys } from "./battery-keys.mjs";
 import { VacuumPressure } from "./vacuum-pressure.mjs";
+import { VacuumSpeedControls } from "./vacuum-speed-controls.mjs";
 import { headControls } from "../head/app.js";
 import {canSwitch} from '../jog/reach-state.mjs';
 import {ControllerMode} from './controller-mode.mjs';
@@ -96,7 +97,8 @@ $('jog-link').addEventListener('click', event => {
 const completionAudio = new Audio('/static/arm/action-complete.mp3');
 completionAudio.preload = 'auto';
 const completionSound = new CompletionSound(completionAudio, (message) => toast(message, true));
-const vacuumControls = new VacuumControls($("vacuum-panel"), (body) => post("/api/vacuum", body));
+const vacuumSpeed = new VacuumSpeedControls($("vacuum-panel"), body => post("/api/vacuum_speed", body));
+const vacuumControls = new VacuumControls($("vacuum-panel"), body => post("/api/vacuum", body), vacuumSpeed);
 const vacuumPressure = new VacuumPressure($("vacuum-pressure"));
 const batteryKeys = new BatteryKeys($("battery-key-panel"), (body) => post("/api/battery_key", body));
 const head = headControls(

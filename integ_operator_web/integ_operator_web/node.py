@@ -135,6 +135,12 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
         from .arm.rolling_output import RollingOutput
         console.jog_output = RollingOutput(console, bridge, Sender(100))
     spin_in_background(bridge)
+    vacuum = None
+    if arm.get('vacuum_ros'):
+        from .arm.ros_vacuum import RosVacuum
+        vacuum = RosVacuum(pumps=bridge.pumps)
+    elif arm['vacuum_script'].is_file():
+        vacuum = VacuumControl(arm['vacuum_script'], pumps=bridge.pumps)
     page = ArmPage(
         console,
         sessions,
@@ -147,8 +153,7 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
         view_model_share=arm["view_model_share"],
         view_model_file=arm["view_model_file"],
         view_meshes=arm.get("prepared_meshes"),
-        vacuum=VacuumControl(arm["vacuum_script"], pumps=bridge.pumps)
-        if arm["vacuum_script"].is_file() else None,
+        vacuum=vacuum,
         battery_keys=bridge.battery_keys,
     )
     return page, JogPage(page, settings=arm.get('jog_settings'),

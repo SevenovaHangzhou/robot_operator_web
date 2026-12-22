@@ -32,6 +32,15 @@ class ArmCommands:
             if status["moving"] or status["sequence"] or status["enable"]["busy"]:
                 raise ConsoleError("busy", "请等待当前运动、序列或使能操作结束")
             return self._vacuum.set_output(body["output"], body["enabled"], body["expected"])
+        if kind == "vacuum_speed":
+            if self._vacuum is None or not hasattr(self._vacuum, "set_speed"):
+                raise ConsoleError("vacuum_speed_unavailable", "未配置真空泵调速接口")
+            status = console.status(connection)
+            if status["lease"] != "you":
+                raise ConsoleError("lease_required", "请先获取控制权")
+            if status['moving'] or status['sequence'] or status['enable']['busy']:
+                raise ConsoleError('busy', '请等待当前运动、序列或使能操作结束')
+            return self._vacuum.set_speed(body["pump"], body["voltage"])
         if kind == "battery_key":
             # ELECTRI-270: power-off for a pack swap is allowed while enabled; the PLC node guards it.
             if self._battery_keys is None:
