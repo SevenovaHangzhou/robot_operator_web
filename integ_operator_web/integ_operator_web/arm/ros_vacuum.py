@@ -75,6 +75,7 @@ class RosVacuum:
         from rclpy.executors import SingleThreadedExecutor
         from robot_rt_control_interfaces.srv import SetEnabled
         from rt_control_interfaces.msg import PlcIoState
+        from rt_control_interfaces.srv import SetVacuumSpeed
 
         # Use the web process context. Never stop or restart any other executor.
         with ExitStack() as cleanup:
@@ -86,6 +87,9 @@ class RosVacuum:
             node.create_subscription(PlcIoState, '/plc/io_state', self.observe, 1)
             clients = {key: node.create_client(SetEnabled, f'/rt/vacuum/{name}/set_enabled')
                        for key, name in ENDPOINTS.items()}
+            for side in ('left', 'right'):
+                clients[side + '_speed'] = node.create_client(
+                    SetVacuumSpeed, f'/rt/vacuum/{side}_pump/set_speed')
             with self.lock:
                 self.clients = clients
             try:
@@ -146,7 +150,14 @@ class RosVacuum:
                 message = '未配置真空 IO'
             else:
                 message = sample.error or 'PLC 回读无效，请检查下方各项状态'
-        return {'configured': True, 'valid': valid, 'busy': self.command.locked(),
+        speeds = {}
+        for side in ('left', 'right'):
+            prefix = side + '_pump_speed_'
+            known = subscription == 'ok' and getattr(sample, prefix + 'valid', False)
+            speeds[side] = {'valid': known,
+                            'voltage': getattr(sample, prefix + 'voltage') if known else None,
+                            'raw': getattr(sample, prefix + 'raw') if known else None}
+        return {'configured': True, 'valid': valid, 'busy': self.command.locked(), 'speeds': speeds,
                 'outputs': outputs, 'sample_age_s': age, 'last_valid_at': self.last_valid,
                 'diagnostics': {'subscription': subscription, **details}, 'message': message}
 
@@ -155,6 +166,16 @@ class RosVacuum:
 
         if output not in ENDPOINTS or type(enabled) is not bool or type(expected) is not bool or enabled == expected:
             raise ValueError('invalid vacuum command')
+        return self._send(output, SetEnabled.Request(enabled=enabled, reason='operator_web'), expected)
+
+    def set_speed(self, pump, voltage):
+        from rt_control_interfaces.srv import SetVacuumSpeed
+
+        if pump not in ('left', 'right') or type(voltage) not in (int, float) or not 0 <= voltage <= 5:
+            raise ValueError('invalid pump or voltage outside 0..5 V')
+        return self._send(pump + '_speed', SetVacuumSpeed.Request(voltage=float(voltage)))
+
+    def _send(self, output, request, expected=None):
         if not self.command.acquire(blocking=False):
             raise ConsoleError('vacuum_busy', '真空 IO 正在通信')
         try:
@@ -162,20 +183,22 @@ class RosVacuum:
                 state = self._snapshot()
                 if not state['valid']:
                     raise ConsoleError('vacuum_unavailable', state['message'])
-                if state['outputs'][output] != expected:
+                if expected is not None and state['outputs'][output] != expected:
                     raise ConsoleError('vacuum_changed', '输出状态已变化，请刷新后操作')
-                client = self.clients[output]
-                if not client.service_is_ready():
+                client = self.clients.get(output)
+                if client is None or not client.service_is_ready():
                     raise ConsoleError('vacuum_unavailable', 'PLC 服务未就绪')
-                future = client.call_async(SetEnabled.Request(enabled=enabled, reason='operator_web'))
+                future = client.call_async(request)
             done = threading.Event()
             future.add_done_callback(lambda _: done.set())
             if not done.wait(5.0):
                 client.remove_pending_request(future)
                 raise ConsoleError('vacuum_timeout', '操作结果未确认，未重发，请核对实际输出')
             response = future.result()
-            if not response or not response.accepted or response.enabled != enabled:
-                raise ConsoleError('vacuum_rejected', response.error.message if response else '无服务结果')
+            if not response or not response.accepted or (
+                    expected is not None and response.enabled != request.enabled):
+                code = 'vacuum_speed_rejected' if expected is None else 'vacuum_rejected'
+                raise ConsoleError(code, response.error.message if response else '无服务结果')
             return {'vacuum': self.status(), 'message': 'PLC 已确认输出'}
         except ConsoleError:
             raise
@@ -185,20 +208,3 @@ class RosVacuum:
             raise ConsoleError('vacuum_unconfirmed', '操作结果未确认，未重发，请核对实际输出') from exc
         finally:
             self.command.release()
-
-    def set_speed(self, pump, voltage):
-        from rt_control_interfaces.srv import SetVacuumSpeed
-
-        if pump not in ('left', 'right') or not isinstance(voltage, (int, float)):
-            raise ValueError('invalid pump speed request')
-        if not 0.0 <= float(voltage) <= 5.0:
-            raise ValueError('voltage must be within 0..5')
-        client = self.node.create_client(
-            SetVacuumSpeed, f'/rt/vacuum/{pump}_pump/set_speed')
-        if not client.service_is_ready():
-            raise ConsoleError('vacuum_speed_unavailable', 'PLC 调速服务未就绪')
-        response = client.call(SetVacuumSpeed.Request(voltage=float(voltage)))
-        if response is None or not response.accepted:
-            raise ConsoleError(
-                'vacuum_speed_rejected', response.error.message if response else '无服务结果')
-        return {'vacuum': self.status(), 'message': response.error.message}

@@ -4,7 +4,8 @@ const labels = {ok: '正常', disabled: '未启用', invalid: '无效', fault: '
 
 export class VacuumControls {
   // send(body) issues the write over the page WebSocket; reads poll GET /api/arm/vacuum.
-  constructor(root, send) {
+  constructor(root, send, speed = null) {
+    this.speed = speed;
     this.root = root;
     this.send = send;
     this.buttons = [...root.querySelectorAll('[data-vacuum]')];
@@ -30,12 +31,13 @@ export class VacuumControls {
     if (this.started) return;
     this.started = true;
     this.poll();
-    this.timer = setInterval(() => this.poll(), 1000);
+    this.timer = setInterval(() => this.poll(), 500);
     this.expiryTimer = setInterval(() => this.render(), 500);
   }
 
   setAccess(status) {
     this.access = status;
+    this.speed?.setAccess(status);
     this.render();
   }
 
@@ -144,6 +146,7 @@ export class VacuumControls {
     const accessMessage = !this.access ? '等待操作台连接' : this.access.lease !== 'you'
       ? '获取控制权后可操作' : !this.allowed() ? '等待当前运动、序列或使能操作结束' : '';
     const expired = this.document && performance.now() - this.receivedAt >= 3000;
+    this.speed?.update(expired ? null : this.document, busy);
     if (this.health && (this.document?.diagnostics || !this.health.hidden)) {
       this.health.hidden = false;
       const states = !expired && this.document?.diagnostics;
