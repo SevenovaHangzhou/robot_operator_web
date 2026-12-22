@@ -39,12 +39,7 @@ RT-Control 操作网页：一个进程、一个端口，页面有状态（首页
 公共接口（`robot_interfaces` 的 `contract/endpoints.yaml`）：
 `/rt/enable`、`/rt/disable`、`/rt/reset_fault`、`/rt/capabilities`、`/rt/readiness`、`/diagnostics`、
 `/joint_states`、`/rt/base/odom`、`/rt/battery/{left,right}/state`、`/rt/ultrasonic/channel1..8/range`、
-`/rt/arms/set_control_mode`、`/rt/arms/rolling/state`、`/rt/arms/follow_joint_trajectory`、
-网页只有在显式传入 `--vacuum-ros` 时才显示调速入口，旧脚本模式不启用。
-
-左泵调用 `/rt/vacuum/left_pump/set_speed`，右泵调用 `/rt/vacuum/right_pump/set_speed`，电压范围为 0–5 V。驱动负责将电压换算为模拟量寄存器并回读确认。调速请求复用操作台控制权，网页只提交用户输入，不包含自动降速或恢复策略。
-
-
+`/rt/arms/set_control_mode`、`/rt/arms/rolling/state`、`/rt/arms/follow_joint_trajectory`。
 
 台架替代发送方（N-04、M-09 的约束里登记，与 Motion 互斥）：`/rt/base/cmd_vel`、
 `/rt/arms/rolling/target_batch`（经 `robot_interfaces_rolling_client`）。
@@ -58,8 +53,15 @@ RT-Control 内部接口（不进公共仓库；行为以 `compat.yaml` 固定的
 | `/enable_manager/get_parameters`（`motion_groups`、`<组>.motion_joints`）、`/<enable_manager>/<组>/confirm_standstill` | 机械臂所在运动组的关节、停稳确认 |
 | `/<controller>/controller_state`、`/<controller>/query_state`、FJT `/_action/status` | 手臂轨迹执行状态 |
 | 诊断条目 `/robot/rt_control/enable_manager` | 使能状态与阶段 |
-| `/plc/io_state`（`rt_control_interfaces/PlcIoState`） | `--vacuum-ros` 模式下仅订阅泵阀、压力、有效位和原始错误。类型由配套 robot_driver 安装提供，控制仍经 `/rt/vacuum/{pump,left_valve,right_valve}/set_enabled`。 |
+| `/plc/io_state`（`rt_control_interfaces/PlcIoState`） | `--vacuum-ros` 模式订阅泵阀、压力、双泵 AO 寄存器值和各通道有效位。泵阀使用 `/rt/vacuum/{pump,left_valve,right_valve}/set_enabled`。 |
+| `/rt/vacuum/{left_pump,right_pump}/set_speed`（`rt_control_interfaces/SetVacuumSpeed`） | 持有控制权时手动应用单侧 0–5 V 设定。校验失败不重发。 |
 | `/plc_io_modbus/battery/{left,right}/{power_off,replaced}`（`std_srvs/Trigger`）、`/plc_io_modbus/battery/power_off_state`（JSON 字符串，transient_local） | 电池 Key 断开与已更换确认；守卫由 PLC 节点执行（ELECTRI-273） |
+
+## 研华双泵调速
+
+默认版本仍供原有操作台使用。启用调速需配套具备周期回读的驱动和同一套接口。研华部署以 `deploy/advantech-vacuum/compat.yaml` 指定的驱动为准，在单独工作区用该目录的 `deps.repos` 替代根目录依赖清单，运行 `python3 tools/check_compat.py --root deploy/advantech-vacuum`。加载对应驱动安装环境后启动操作台，显式传入 `--vacuum-ros`。旧脚本模式不显示调速入口。该组合验证范围限于真空调速，不启用 `--jog-motion-enabled`。
+
+每 500 ms 从操作台获取最新状态。寄存器读数由驱动换算为电压，不代表端子实测电压或转速。未知值显示 `—`。两路输入独立，只有点击应用才会发出一次请求。关页后驱动仍定时读取，停栈时由模块执行原有断线策略。
 
 ## Yomk 控制台
 

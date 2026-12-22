@@ -94,6 +94,8 @@ body[data-control-mode="cartesian"] .cartesian-legend { display: inline; }
 #vacuum-speed-controls label { color: var(--t2); font-size: 12px; }
 #vacuum-speed-controls input[type="range"] { width: 100%; accent-color: var(--lime); }
 #vacuum-speed-controls output { color: var(--t1); font-variant-numeric: tabular-nums; }
+#vacuum-speed-controls [data-confirmed] { margin-inline-start: 8px; color: var(--t2); font-variant-numeric: tabular-nums; }
+#vacuum-speed-controls [data-result]:not(:empty) { margin-top: 6px; overflow-wrap: anywhere; }
 #vacuum-speed-controls button { min-height: 36px; width: 100%; margin-top: 8px; }
 @media (max-width: 560px) { #vacuum-speed-controls:not([hidden]) { grid-template-columns: 1fr; } }
 

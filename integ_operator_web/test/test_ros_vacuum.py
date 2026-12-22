@@ -140,3 +140,45 @@ def test_expected_state_and_single_request(bridge):
     monitor.set_output('pump', True, False)
     assert client.call_async.call_count == 1
     assert client.call_async.call_args.args[0].reason == 'operator_web'
+
+
+def test_independent_register_readback_expires_and_recovers_without_write(bridge):
+    monitor, client, clock = bridge
+    monitor.observe(sample(left_pump_speed_valid=True, left_pump_speed_voltage=0.0,
+                           left_pump_speed_raw=0, right_pump_speed_valid=False))
+    values = monitor.status()['speeds']
+    assert values['left'] == dict(valid=True, voltage=0.0, raw=0)
+    assert values['right'] == dict(valid=False, voltage=None, raw=None)
+    clock[0] += 1.1
+    assert monitor.status()['speeds']['left'] == dict(valid=False, voltage=None, raw=None)
+    monitor.observe(sample(left_pump_speed_valid=True, left_pump_speed_voltage=5.0,
+                           left_pump_speed_raw=10000, right_pump_speed_valid=True,
+                           right_pump_speed_voltage=1.25, right_pump_speed_raw=2500))
+    values = monitor.status()['speeds']
+    assert values['left'] == dict(valid=True, voltage=5.0, raw=10000)
+    assert values['right'] == dict(valid=True, voltage=1.25, raw=2500)
+    client.call_async.assert_not_called()
+
+
+def test_speed_uses_supervised_client_and_never_replays_on_rejection(bridge, monkeypatch):
+    import sys
+    # The standalone web CI has no private driver messages installed.
+    monkeypatch.setitem(sys.modules, 'rt_control_interfaces.srv',
+                        SimpleNamespace(SetVacuumSpeed=SimpleNamespace(Request=SimpleNamespace)))
+    monitor, client, clock = bridge
+    monitor.clients['right_speed'] = client
+    monitor.observe(sample(right_pump_speed_valid=True, right_pump_speed_voltage=1.5,
+                           right_pump_speed_raw=3000))
+    future = client.call_async.return_value
+    future.add_done_callback.side_effect = lambda callback: callback(future)
+    future.result.return_value = SimpleNamespace(accepted=False, error=SimpleNamespace(
+        message='analog speed readback mismatch'))
+    with pytest.raises(ConsoleError) as error:
+        monitor.set_speed('right', 2.5)
+    assert error.value.code == 'vacuum_speed_rejected'
+    assert client.call_async.call_args.args[0].voltage == 2.5
+    assert monitor.status()['speeds']['right']['voltage'] == 1.5
+    clock[0] += 1.1
+    with pytest.raises(ConsoleError):
+        monitor.set_speed('right', 1.0)
+    assert client.call_async.call_count == 1
