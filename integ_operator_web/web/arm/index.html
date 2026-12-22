@@ -114,8 +114,12 @@
 
       <details id="vacuum-panel" class="glass card vacuum-panel" aria-labelledby="vacuum-title">
         <summary class="head"><b id="vacuum-title">真空</b><span id="vacuum-chip" class="tag">等待读取</span></summary>
-        <div class="vacuum-buttons">
-          <button type="button" data-vacuum="pump" disabled><span>真空泵</span><strong>未知</strong><small>等待读取</small></button>
+        <div class="vacuum-buttons pump-starts">
+          <button type="button" data-vacuum="left_pump" disabled><span>左泵</span><strong>未知</strong><small>等待读取</small></button>
+          <button type="button" data-vacuum="right_pump" disabled><span>右泵</span><strong>未知</strong><small>等待读取</small></button>
+          <button type="button" data-vacuum="pump" disabled><span>双泵总控</span><strong>未知</strong><small>等待读取</small></button>
+        </div>
+        <div class="vacuum-buttons valve-switches">
           <button type="button" data-vacuum="left" disabled><span>左臂阀</span><strong>未知</strong><small>等待读取</small></button>
           <button type="button" data-vacuum="right" disabled><span>右臂阀</span><strong>未知</strong><small>等待读取</small></button>
         </div>
@@ -123,28 +127,32 @@
         <div id="vacuum-speed-controls" class="vacuum-speed-controls" hidden>
           <fieldset>
             <legend>左泵调速</legend>
-            <label for="vacuum-speed-left">电压</label>
+            <span data-confirmed="left">回读 —</span>
+            <label for="vacuum-speed-left">设定</label>
             <input id="vacuum-speed-left" data-speed="left" type="range" name="left_pump_voltage" min="0" max="5" step="0.1" value="0" aria-describedby="vacuum-speed-left-value">
             <output id="vacuum-speed-left-value" data-speed-value="left" for="vacuum-speed-left">0.0 V</output>
-            <button type="button" data-speed-apply="left">应用左泵</button>
+            <button type="button" data-speed-apply="left" disabled>应用左泵</button>
+            <p data-result="left" class="hint" role="status"></p>
           </fieldset>
           <fieldset>
             <legend>右泵调速</legend>
-            <label for="vacuum-speed-right">电压</label>
+            <span data-confirmed="right">回读 —</span>
+            <label for="vacuum-speed-right">设定</label>
             <input id="vacuum-speed-right" data-speed="right" type="range" name="right_pump_voltage" min="0" max="5" step="0.1" value="0" aria-describedby="vacuum-speed-right-value">
             <output id="vacuum-speed-right-value" data-speed-value="right" for="vacuum-speed-right">0.0 V</output>
-            <button type="button" data-speed-apply="right">应用右泵</button>
+            <button type="button" data-speed-apply="right" disabled>应用右泵</button>
+            <p data-result="right" class="hint" role="status"></p>
           </fieldset>
         </div>
         <dl id="vacuum-health" hidden>
           <div><dt>ROS 2 订阅</dt><dd data-channel="subscription"></dd></div>
           <div><dt>数字量</dt><dd data-channel="digital"></dd></div>
-          <div><dt>模拟量</dt><dd data-channel="analog"></dd></div>
+          <div><dt>压力采集</dt><dd data-channel="analog"></dd></div>
           <div><dt>左压力</dt><dd data-channel="left"></dd></div>
           <div><dt>右压力</dt><dd data-channel="right"></dd></div>
           <div><dt>上次有效接收</dt><dd id="vacuum-last-valid"></dd></div>
         </dl>
-        <p class="hint">三个开关独立控制；开启状态不代表已吸附。</p>
+        <p class="hint">单泵只能启动，停泵请用双泵总控。线圈开启不代表已吸附。</p>
       </details>
 
       <details class="glass card" aria-label="位姿">

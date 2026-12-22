@@ -138,9 +138,9 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
     vacuum = None
     if arm.get('vacuum_ros'):
         from .arm.ros_vacuum import RosVacuum
-        vacuum = RosVacuum()
+        vacuum = RosVacuum(pumps=bridge.pumps)
     elif arm['vacuum_script'].is_file():
-        vacuum = VacuumControl(arm['vacuum_script'])
+        vacuum = VacuumControl(arm['vacuum_script'], pumps=bridge.pumps)
     page = ArmPage(
         console,
         sessions,

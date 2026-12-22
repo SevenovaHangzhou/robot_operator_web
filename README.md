@@ -40,7 +40,7 @@ RT-Control 操作网页：一个进程、一个端口，页面有状态（首页
 `/rt/enable`、`/rt/disable`、`/rt/reset_fault`、`/rt/capabilities`、`/rt/readiness`、`/diagnostics`、
 `/joint_states`、`/rt/base/odom`、`/rt/battery/{left,right}/state`、`/rt/ultrasonic/channel1..8/range`、
 `/rt/arms/set_control_mode`、`/rt/arms/rolling/state`、`/rt/arms/follow_joint_trajectory`、
-网页只有在显式传入 `--vacuum-ros` 时才显示调速入口，旧脚本模式不启用。
+在 `--vacuum-ros` 模式下，网页每 500 ms 读取同一份真空状态。设定与寄存器回读分开显示，过期或无效时回读显示 `—`。驱动的寄存器回读不能替代端子电压或转速实测。启动单泵不会改写调速电压。
 
 左泵调用 `/rt/vacuum/left_pump/set_speed`，右泵调用 `/rt/vacuum/right_pump/set_speed`，电压范围为 0–5 V。驱动负责将电压换算为模拟量寄存器并回读确认。调速请求复用操作台控制权，网页只提交用户输入，不包含自动降速或恢复策略。
 
@@ -60,6 +60,9 @@ RT-Control 内部接口（不进公共仓库；行为以 `compat.yaml` 固定的
 | 诊断条目 `/robot/rt_control/enable_manager` | 使能状态与阶段 |
 | `/plc/io_state`（`rt_control_interfaces/PlcIoState`） | `--vacuum-ros` 模式下仅订阅泵阀、压力、有效位和原始错误。类型由配套 robot_driver 安装提供，控制仍经 `/rt/vacuum/{pump,left_valve,right_valve}/set_enabled`。 |
 | `/plc_io_modbus/battery/{left,right}/{power_off,replaced}`（`std_srvs/Trigger`）、`/plc_io_modbus/battery/power_off_state`（JSON 字符串，transient_local） | 电池 Key 断开与已更换确认；守卫由 PLC 节点执行（ELECTRI-273） |
+| `/plc_io_modbus/pump/{left,right}/start`（`std_srvs/Trigger`）、`/plc_io_modbus/pump/state`（`std_msgs/UInt8`） | 只启动指定侧，PLC 核对另一侧保持不变。位 0 左、位 1 右、255 无效；没有可信状态时禁止单侧启动（ELECTRI-286）。 |
+
+默认依赖保持不变。研华双泵回读使用 `deploy/advantech-vacuum/compat.yaml` 中的驱动版本，在独立工作区使用同目录的 `deps.repos` 和配套的 `rt_control_interfaces`。执行 `python3 tools/check_compat.py --root deploy/advantech-vacuum` 核对。该组合仅验证操作台与真空接口，未启用点动输出。
 
 ## Yomk 控制台
 

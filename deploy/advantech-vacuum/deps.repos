@@ -1,0 +1,6 @@
+repositories:
+  robot_interfaces:
+    type: git
+    url: https://github.com/SevenovaHangzhou/robot_interfaces.git
+    # Must equal the pin of the robot_driver revision in compat.yaml (tools/check_compat.py).
+    version: "c21d407544d04907224fdad19b2c7b980a12b2f3"

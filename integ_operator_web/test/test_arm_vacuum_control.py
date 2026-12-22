@@ -83,6 +83,36 @@ def test_old_browser_state_is_rejected(io_control):
     assert e.value.code == "vacuum_changed"
 
 
+@pytest.mark.parametrize("side", ["left_pump", "right_pump"])
+def test_independent_pump_only_starts_selected_side(io_control, side):
+    c, state = io_control
+    bits = {"left_pump": False, "right_pump": False}
+
+    class Pumps:
+        def outputs(self):
+            return bits.copy()
+
+        def start(self, output):
+            bits[output] = True
+            state["outputs"]["pump"] = True
+
+    with pytest.raises(ConsoleError):
+        c.set_output(side, True, False)
+    c._pumps = Pumps()
+    state["failure"] = ("vacuum_unavailable", "stale")
+    with pytest.raises(ConsoleError):
+        c.set_output(side, True, False)
+    assert not any(bits.values())
+    state["failure"] = None
+    assert c.set_output(side, True, False)["vacuum"]["outputs"][side]
+    assert sum(bits.values()) == 1
+    with pytest.raises(ConsoleError):
+        c.set_output(side, True, False)
+    with pytest.raises(ValueError):
+        c.set_output(side, False, True)
+    assert all(call == ("status",) for call in state["calls"])
+
+
 def test_read_failure_shows_unknown_never_false(io_control):
     c, s = io_control
     s["outputs"]["pump"] = True

@@ -89,15 +89,23 @@ body[data-control-mode="cartesian"] .cartesian-legend { display: inline; }
 #vacuum-speed-controls:not([hidden]) {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px;
 }
-#vacuum-speed-controls fieldset { min-width: 0; border: 1px solid var(--hair); border-radius: 10px; padding: 10px; }
-#vacuum-speed-controls legend { color: var(--t2); font-size: 12px; }
-#vacuum-speed-controls label { color: var(--t2); font-size: 12px; }
-#vacuum-speed-controls input[type="range"] { width: 100%; accent-color: var(--lime); }
-#vacuum-speed-controls output { color: var(--t1); font-variant-numeric: tabular-nums; }
-#vacuum-speed-controls button { min-height: 36px; width: 100%; margin-top: 8px; }
+#vacuum-speed-controls fieldset { min-width: 0; margin: 0; padding: 6px 12px 12px; border: 1px solid var(--hair); border-radius: 12px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px; }
+#vacuum-speed-controls legend { color: var(--t2); padding: 0 4px; font-size: 13px; }
+#vacuum-speed-controls [data-confirmed] { grid-column: 1 / -1; font-size: 18px; font-weight: 500; color: var(--t1); font-variant-numeric: tabular-nums; }
+#vacuum-speed-controls label { color: var(--t2); font-size: 13px; }
+#vacuum-speed-controls input[type="range"] { grid-column: 1 / -1; grid-row: 3; width: 100%; margin: 0; height: 28px; accent-color: var(--lav); }
+#vacuum-speed-controls output { grid-column: 2; grid-row: 2; color: var(--t1); font-variant-numeric: tabular-nums; }
+#vacuum-speed-controls button { grid-column: 1 / -1; min-height: 36px; width: 100%; }
+#vacuum-speed-controls [data-result] { grid-column: 1 / -1; overflow-wrap: anywhere; }
+#vacuum-speed-controls [data-result]:empty, #vacuum-message:empty { display: none; }
 @media (max-width: 560px) { #vacuum-speed-controls:not([hidden]) { grid-template-columns: 1fr; } }
 
 .vacuum-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.vacuum-buttons.valve-switches { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.vacuum-buttons.valve-switches button { display: flex; align-items: center; justify-content: space-around; flex-wrap: wrap; }
+.pump-starts button.on:disabled { opacity: 1; }
+.pump-starts button:not(:disabled) small { color: var(--lime); }
+.vacuum-buttons button:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .vacuum-buttons button { height: auto; display: grid; gap: 4px; padding: 12px 6px; border-radius: 14px; }
 .vacuum-buttons button span { color: var(--t2); font-size: 12px; }
 .vacuum-buttons button strong { font-size: 15px; font-weight: 500; }
