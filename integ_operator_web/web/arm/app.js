@@ -1,6 +1,6 @@
 // Arm console page. The server checks every command; this page only proposes targets.
 import { experimentSpeed, receivedSequencesUI } from "./received-sequences.mjs";
-import { collisionNotice, unchanged } from "./target-confirm.mjs";
+import { collisionNotice, unchanged, watchTarget } from "./target-confirm.mjs";
 import { ArmViewer } from "./viewer.js";
 import { CompletionSound } from "./completion-sound.mjs";
 import { controlHoldersText } from "../control-holders.js";
@@ -38,6 +38,7 @@ let socket = null;
 let reconnectTimer = null;
 let infoRequest = 0;
 let nextRequest = 1;
+const advisory = new Map(); // Read-only hints must not disable Send or dismiss a confirmation.
 const pending = new Map(); // request id -> {resolve, reject}
 let loadedModelKey = null;
 let received = null;
@@ -112,20 +113,21 @@ document.addEventListener('click', () => completionSound.unlock(), { capture: tr
 document.addEventListener('keydown', () => completionSound.unlock(), { capture: true });
 
 // Commands go over the page WebSocket as {type, id, ...}; the server answers {type: "result", id}.
-function post(path, body = {}) {
+function post(path, body = {}, background = false) {
   return new Promise((resolve, reject) => {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       reject(new Error("网页未连接"));
       return;
     }
     const id = nextRequest++;
-    waitingRequest(pending, id, resolve, reject, updateButtons);
+    if (background) waitingRequest(advisory, id, resolve, reject, undefined, 8000);
+    else waitingRequest(pending, id, resolve, reject, updateButtons);
     socket.send(JSON.stringify({ type: path.replace("/api/", ""), id, ...body }));
   });
 }
 
 function settle(result) {
-  const request = takeRequest(pending, result.id);
+  const request = takeRequest(pending, result.id) || takeRequest(advisory, result.id);
   if (!request) return;
   updateButtons();
   if (result.ok) request.resolve(result);
@@ -188,6 +190,8 @@ $("login-form").addEventListener("submit", async (event) => {
 });
 
 function disconnected() {
+  checkTarget(null);
+  disconnectRequests(advisory);
   disconnectRequests(pending);
   state.pending = null;
   if ($("confirm").open) $("confirm").close("cancel");
@@ -422,6 +426,16 @@ function targetComplete() {
   return state.info.joints.every((joint) => Number.isFinite(state.target[joint.name]));
 }
 
+const checkTarget = watchTarget(
+  request => post("/api/preview", { ...request, check_collision: true }, true),
+  (text, level) => {
+    const alert = $("target-distance");
+    alert.textContent = text;
+    alert.dataset.level = level;
+    alert.hidden = !text;
+  },
+);
+
 function renderTargets() {
   const positions = measured();
   const moving = state.status && state.status.moving;
@@ -443,6 +457,9 @@ function renderTargets() {
   const differs = state.info.joints.some(
     (joint) => Math.abs((ghostTarget[joint.name] - positions[joint.name]) * unitFor(joint).scale) > unitFor(joint).changed);
   if (viewer) viewer.setGhost(ghostTarget, Boolean(moving) || differs);
+  const editing = state.edited && targetComplete() && state.status?.feedback_fresh &&
+    !moving && !state.status.sequence && document.body.dataset.controlMode !== "cartesian";
+  checkTarget(editing ? {target: state.target, gear: state.gear} : null);
 }
 
 $("sync-btn").addEventListener("click", syncTargets);

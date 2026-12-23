@@ -209,3 +209,52 @@ def test_joint_target_requires_held_arm_feedback(robot):
     for feedback in (target, positions | {'left_joint2': float('nan')}):
         with pytest.raises(ConsoleError, match='缺少有效'):
             query.inspect(model, target, feedback)
+
+
+def test_joint_target_body_collision_uses_only_known_mount_geometry(robot):
+    from integ_operator_web.arm.model import load_arm_model
+    from integ_operator_web.arm.target_collision import TargetCollision
+    from integ_operator_web.cartesian.collision_model import artifact_model
+
+    xml, parameters, positions = robot
+    root = ET.fromstring(xml)
+    body = root.find("link[@name='body_frame']")
+    obstacle = ET.SubElement(body, 'collision')
+    ET.SubElement(obstacle, 'origin', xyz='.48 -.22 0')
+    ET.SubElement(ET.SubElement(obstacle, 'geometry'), 'sphere', radius='.04')
+    # An independent axis without feedback must not be assumed at zero.
+    sensor = ET.SubElement(root, 'link', name='sensor')
+    inertia = ET.SubElement(sensor, 'inertial')
+    ET.SubElement(inertia, 'mass', value='1')
+    ET.SubElement(inertia, 'inertia', ixx='1', iyy='1', izz='1', ixy='0', ixz='0', iyz='0')
+    shape = ET.SubElement(sensor, 'collision')
+    ET.SubElement(shape, 'origin', xyz='.48 -.07 0')
+    ET.SubElement(ET.SubElement(shape, 'geometry'), 'sphere', radius='.04')
+    joint = ET.SubElement(root, 'joint', name='sensor_axis', type='continuous')
+    ET.SubElement(joint, 'parent', link='body_frame')
+    ET.SubElement(joint, 'child', link='sensor')
+    xml = ET.tostring(root, encoding='unicode')
+    model = load_arm_model(xml, parameters['joints'])
+    query = TargetCollision(SETTINGS, lambda _: None)
+    assert query.inspect(model, positions, positions)['status'] == 'clear'
+    report = query.inspect(model, positions | {'left_joint2': -.14}, positions)
+    assert report['status'] == 'collision' and 'arm_vs_body' in report['scope']
+    assert set(report['links']) == {'body_frame', 'left_link4'}
+    jog, _, _ = artifact_model(xml, parameters['joints'], settings=SETTINGS,
+                               mesh_lookup=None, collisions=True)
+    assert jog.ngeom == 14  # Cartesian planning keeps its original arm-only geometry.
+
+
+def test_joint_target_large_body_stl_preserves_extreme_vertices():
+    from integ_operator_web.cartesian.collision_model import _body_stl
+    count = 200_001
+    triangles = np.zeros(count, dtype=[('normal', '<f4', 3), ('points', '<f4', (3, 3)), ('attr', '<u2')])
+    triangles['points'][0] = np.eye(3)
+    triangles['points'][-1, 0] = (-2, 0, 0)
+    raw = bytes(80) + count.to_bytes(4, 'little') + triangles.tobytes()
+    compact = _body_stl(raw)
+    assert int.from_bytes(compact[80:84], 'little') == 4
+    vertices = np.frombuffer(compact, triangles.dtype, offset=84)['points'].reshape(-1, 3)
+    assert set(map(tuple, vertices)) == {(1, 0, 0), (0, 1, 0), (0, 0, 1), (-2, 0, 0)}
+    with pytest.raises(JogError, match='长度错误'):
+        _body_stl(raw[:-1])

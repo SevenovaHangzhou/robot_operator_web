@@ -652,3 +652,21 @@ def test_joint_target_review_bound_to_values_and_model(setup):
         assert len(driver.sent) == 1
 
     run(app, scenario)
+
+
+def test_joint_target_policy_rejects_unreviewed_legacy_execute(setup):
+    console, driver, _ = setup
+    console.target_collision.settings = {'collision': {}}
+    app, _ = build(console)
+
+    async def scenario(client):
+        await login(client)
+        ws, _ = await connect(client)
+        console.release('s1')
+        assert (await command(ws, 'acquire'))['ok']
+        for fields in ({}, {'target_review_id': None}, {'target_review_id': ''}):
+            result = await command(ws, 'execute', **TARGET, **fields)
+            assert result['error'] == 'target_review_required'
+        assert not driver.sent
+
+    run(app, scenario)

@@ -72,6 +72,8 @@ class ArmCommands:
         elif kind == "review_pose":
             return console.review_pose(connection, body['name'])
         elif kind == "execute":
+            if self.entry == "arm" and console.target_collision.configured and not body.get("target_review_id"):
+                raise ConsoleError("target_review_required", "未收到碰撞检查结果，请刷新关节目标页后重新预览")
             if self.entry == "arm" and "target_review_id" in body:
                 return console.execute(connection, body["target"], body["gear"],
                                        target_review_id=body["target_review_id"])
