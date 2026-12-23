@@ -70,7 +70,9 @@ def model():
     names = [f'{side}_joint{i}' for side in ('right', 'left') for i in range(1, 8)]
     parameters = {'joints': names, 'joint_position_lower': [-2.] * 14,
         'joint_position_upper': [2.] * 14, 'joint_velocity_limits': [1.] * 14,
-        'joint_acceleration_limits': [2.] * 14, 'position_margin': .05,
+        'joint_acceleration_limits': [2.] * 14,
+        'joint_stop_deceleration_positive_limits': [3.] * 14,
+        'joint_stop_deceleration_negative_limits': [3.] * 14, 'position_margin': .05,
         'replace_lead_ms': 4, 'max_horizon_ms': 600, 'buffer_capacity': 64}
     settings = {'base_frame': 'mount', 'direction_frame': 'mount',
         'arms': {'left': 'left_link7', 'right': 'right_link7'},
