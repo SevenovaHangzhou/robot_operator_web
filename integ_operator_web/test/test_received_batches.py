@@ -238,6 +238,13 @@ def test_expired_copy_keeps_its_label_but_cannot_be_reviewed(inbox, monkeypatch)
         inbox.commands.command("review_received_poses", "owner", inbox.body)
 
 
+def test_received_catalog_preserves_preview_bundle_order_marker(inbox):
+    inbox.record["bundle"] = {"id": "BUNDLE_demo", "index": 2, "total": 3, "label": "整组动作包"}
+    inbox.path.write_text(json.dumps(inbox.record))
+    row = received_batches.catalog(inbox.receiver)["sequences"][0]
+    assert row["bundle"] == inbox.record["bundle"]
+
+
 def test_opt_in_catalog_requires_login_and_serves_native_library(monkeypatch, inbox, setup):
     from test_arm_page import WEB, build, login, run
 

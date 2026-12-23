@@ -938,6 +938,32 @@ sequenceLibrary.refreshPoseRows = () => { drawPoseRows(state.poses); updateButto
 sequenceLibrary.refreshControls = updateButtons;
 sequenceLibrary.reviewReceived = (package_id, sequence_id, review_id) =>
   post('/api/review_received_poses', {package_id, sequence_id, review_id});
+sequenceLibrary.runReceivedBundle = async (batches) => {
+  if (!Array.isArray(batches) || !batches.length) throw new Error('整组动作包为空');
+  const waitIdle = async (waitForStart = false) => {
+    const deadline = Date.now() + 24 * 60 * 60 * 1000;
+    if (waitForStart) {
+      while (!state.status?.sequence) {
+        if (Date.now() > deadline) throw new Error('等待整组执行开始超时');
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+    while (state.status?.sequence) {
+      if (Date.now() > deadline) throw new Error('等待整组执行状态超时');
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    const last = state.status?.last_result || '';
+    if (/序列中止|序列已取消|失败|停止失败|运动未完成/.test(last)) throw new Error(last);
+  };
+  for (const batch of batches) {
+    if (state.status?.sequence) await waitIdle();
+    const steps = batch.steps;
+    const preview = await post('/api/preview_sequence', {steps, received_id: batch.id});
+    if (!preview.valid) throw new Error(`批次「${batch.label}」预览未通过`);
+    await post('/api/run_sequence', {steps, received_id: batch.id, preview_id: preview.preview_id});
+    await waitIdle(true);
+  }
+};
 
 // An existing session (e.g. from the chassis page) connects directly; otherwise 4401 shows login.
 start();
