@@ -26,7 +26,7 @@ export class VacuumSpeedControls {
   }
 
   setAccess(status) {
-    this.allowed = status?.lease === 'you' && !status.moving && !status.sequence && !status.enable?.busy;
+    this.allowed = status?.lease === 'you' && !status.moving && !status.enable?.busy;
     if (status?.lease !== 'you') {
       for (const row of Object.values(this.rows)) row.edited = false;
     }

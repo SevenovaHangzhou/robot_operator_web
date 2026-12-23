@@ -41,18 +41,15 @@ class ArmModes:
     def select(self, connection, target, *, manual=False):
         c = self.console
         with c._lock:
-            if target not in ("jtc", "rolling"):
+            if target not in ("jtc", "rolling") or (not manual and target != "jtc"):
                 raise ConsoleError("bad_mode", "控制模式仅支持 JTC 或 Rolling")
             permit = c._permit_for(connection)
-            entry = "arm" if manual else {"jtc": "arm", "rolling": "jog"}[target]
-            if permit is None or permit.entry != entry:
+            if permit is None or permit.entry != "arm":
                 raise ConsoleError("lease_required", "请先获取对应页面的双臂控制权")
             c.authority.require(permit)
             if (
                 c._mode_busy
                 or c._execution is not None
-                or c._sequence is not None
-                or c._jog_busy
                 or c._enable_busy
                 or c._scope_busy
                 or c._authority_unknown

@@ -1,0 +1,4 @@
+# Optional, read-only joint target geometry checks.
+numpy>=1.21,<3
+scipy>=1.8,<2
+mujoco==3.15.0

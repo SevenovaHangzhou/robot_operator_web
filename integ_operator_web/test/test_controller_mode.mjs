@@ -12,12 +12,11 @@ test('a confirmed lease allows explicit mode selection without an enable operati
 });
 
 test('in-flight motion, authority reconciliation and concurrent switching remain exclusive', () => {
-  for (const value of [{...leased, moving: {}}, {...leased, sequence: {}},
+  for (const value of [{...leased, moving: {}},
     {...leased, control_authority: {phase: 'stopping'}}]) {
     assert.equal(modeSwitchState(value).disabled, true);
   }
   assert.equal(modeSwitchState(leased, {pending: true}).disabled, true);
-  assert.equal(modeSwitchState(leased, {cartesian: {armed: true}}).disabled, true);
 });
 
 function fixture(send) {

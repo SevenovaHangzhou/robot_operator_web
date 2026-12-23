@@ -1,4 +1,4 @@
-"""ArmConsole hooks for the one arm resource shared with the jog connection."""
+"""ArmConsole hooks for the one arm resource and its scope operations."""
 
 from contextlib import contextmanager
 
@@ -11,8 +11,6 @@ class ArmLease:
     def _init_lease(self, authority):
         self.authority = authority or ArmAuthority(LEASE_TIMEOUT_S, clock=self._clock)
         self._arm_permit = None  # Captured generation checked immediately before action send.
-        self.jog_output = None
-        self._jog_busy = False
         self.modes = None
         self._mode_busy = False
         self._authority_unknown = self._scope_busy = False
@@ -26,16 +24,12 @@ class ArmLease:
         return owner if owner is not None and owner.client == connection else None
 
     def _sync_authority(self):
-        if self.jog_output is not None:
-            self.jog_output.poll()
         owner = self.authority.owner()
         phase = self.authority.poll()["phase"]
         if (
             self._execution is not None
-            or self._sequence is not None
             or self._enable_busy
             or self._scope_busy
-            or self._jog_busy
             or self._mode_busy
         ):
             return
@@ -83,9 +77,9 @@ class ArmLease:
             raise ConsoleError("lease_required", "未持有双臂控制权")
         self.authority.require(permit)
 
-    def _reserve_motion(self, connection, *, continuation=False):
+    def _reserve_motion(self, connection):
         permit = self._permit_for(connection)
-        if (continuation or self._mode_busy) and self.authority.poll(permit)["phase"] == "moving":
+        if self._mode_busy and self.authority.poll(permit)["phase"] == "moving":
             self.authority.require(permit)
             return
         if not self.idle_probe(-float("inf")):
@@ -94,8 +88,8 @@ class ArmLease:
         self._authority_stop_sent = None
 
     @contextmanager
-    def _select_mode(self, connection, target, *, continuation=False):
-        if self.modes is None or continuation:
+    def _select_mode(self, connection, target):
+        if self.modes is None:
             yield
         else:
             with self.modes.select(connection, target):

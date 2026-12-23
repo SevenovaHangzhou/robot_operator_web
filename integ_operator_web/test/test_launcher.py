@@ -24,6 +24,15 @@ LOOPBACK = """<?xml version="1.0"?>
 </profiles>"""
 
 
+@pytest.mark.parametrize('legacy', [['--jog-config', 'old.yaml'], ['--jog-motion-enabled'],
+                                    ['--poses', 'old.json']])
+def test_removed_arguments_rejected_before_ros_startup(legacy, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(launcher, 'get_package_share_directory', lambda _: str(tmp_path))
+    with pytest.raises(SystemExit) as exc:
+        launcher.main(['--cpus', '0', *legacy])
+    assert exc.value.code == 2 and legacy[0] in capsys.readouterr().err
+
+
 def test_cpu_list_must_be_allowed_and_well_formed():
     allowed = sorted(os.sched_getaffinity(0))
     assert parse_cpus(str(allowed[0])) == {allowed[0]}

@@ -31,10 +31,10 @@ export class CompletionSound {
   update(status) {
     const previous = this.previous;
     this.previous = status;
-    if (!previous || status.moving || status.sequence) return;
+    if (!previous || status.moving) return;
     const result = status.last_result || '';
-    const success = result === '已到达' || /^序列完成（\d+ 个位姿）$/.test(result);
-    const changed = previous.moving || previous.sequence || previous.last_result !== result;
+    const success = result === '已到达';
+    const changed = previous.moving || previous.last_result !== result;
     if (!success || !changed) return;
     if (!this.ready) {
       this.report('动作已完成；提示音未启用，请点击页面后再执行下一次动作。');

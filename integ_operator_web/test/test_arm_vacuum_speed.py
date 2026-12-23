@@ -6,7 +6,7 @@ from integ_operator_web.arm.console_types import ConsoleError
 
 class Console:
     def status(self, connection):
-        return {"lease": "you", "moving": False, "sequence": False, "enable": {"busy": False}}
+        return {"lease": "you", "moving": False, "enable": {"busy": False}}
 
 
 class Vacuum:
@@ -20,7 +20,7 @@ class Vacuum:
 
 def test_speed_command_reuses_operator_lease_and_sends_both_pumps():
     vacuum = Vacuum()
-    commands = ArmCommands(Console(), None, None, None, vacuum, lambda: None)
+    commands = ArmCommands(Console(), None, None, None, vacuum)
     assert commands.command("vacuum_speed", "operator", {"pump": "left", "voltage": 2.5})["message"] == "verified"
     assert commands.command("vacuum_speed", "operator", {"pump": "right", "voltage": 1.0})["message"] == "verified"
     assert vacuum.calls == [("left", 2.5), ("right", 1.0)]
@@ -29,9 +29,9 @@ def test_speed_command_reuses_operator_lease_and_sends_both_pumps():
 def test_speed_command_requires_lease():
     class NoLease(Console):
         def status(self, connection):
-            return {"lease": "other", "moving": False, "sequence": False, "enable": {"busy": False}}
+            return {"lease": "other", "moving": False, "enable": {"busy": False}}
 
-    commands = ArmCommands(NoLease(), None, None, None, Vacuum(), lambda: None)
+    commands = ArmCommands(NoLease(), None, None, None, Vacuum())
     with pytest.raises(ConsoleError) as error:
         commands.command("vacuum_speed", "operator", {"pump": "left", "voltage": 2.5})
     assert error.value.code == "lease_required"

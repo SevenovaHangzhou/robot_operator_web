@@ -20,15 +20,15 @@ def console_diagnostics(pages, binding):
             result['arm'] = {key: value for key, value in console.status('').items() if key in (
                 'scope', 'control_mode', 'control_authority', 'feedback_fresh', 'motion_ready',
                 'not_ready_reason', 'enable', 'controller', 'mock')}
-            result['identity'] = console.pose_identity() if console.model else None
+            model = console.model
+            result['identity'] = None if model is None else {
+                'robot_id': console.robot_id, 'model_sha256': model.source_sha256,
+                'joints': [{'name': j.name, 'kind': j.kind, 'unit': 'm' if j.prismatic else 'rad'}
+                           for j in model.joints],
+            }
             result['vacuum_control_configured'] = page._vacuum is not None
-            result['cartesian_motion_enabled'] = console.jog_output is not None
             if not console.robot_id:
-                checks.append({'code': 'robot_id_unset', 'level': 'warning', 'message': '未配置 --robot-id，跨机器位姿仍需人工核对'})
-            if console.poses and any(not pose['compatible'] for pose in console.poses.list()):
-                checks.append({'code': 'poses_need_review', 'level': 'warning', 'message': '存在未核对当前机器/模型的位姿'})
-            if console.jog_output is None:
-                checks.append({'code': 'cartesian_observe_only', 'level': 'info', 'message': '末端为观察模式，未配置运动输出'})
+                checks.append({'code': 'robot_id_unset', 'level': 'warning', 'message': '未配置 --robot-id，机器标识未知'})
             if page._vacuum is None:
                 checks.append({'code': 'vacuum_unconfigured', 'level': 'info', 'message': '未启用 ROS 真空控制'})
     return result

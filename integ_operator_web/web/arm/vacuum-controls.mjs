@@ -50,7 +50,7 @@ export class VacuumControls {
 
   allowed() {
     return this.access?.lease === 'you' && !this.access.moving &&
-      !this.access.sequence && !this.access.enable?.busy;
+      !this.access.enable?.busy;
   }
 
   async request(method, body) {
@@ -153,7 +153,7 @@ export class VacuumControls {
     this.chip.textContent = busy ? '通信中' : fresh ? '已连接' : configured ? '状态不可用' : '未配置';
     this.chip.className = `tag ${fresh ? 'ok' : 'warn'}`;
     const accessMessage = !this.access ? '等待操作台连接' : this.access.lease !== 'you'
-      ? '获取控制权后可操作' : !this.allowed() ? '等待当前运动、序列或使能操作结束' : '';
+      ? '获取控制权后可操作' : !this.allowed() ? '等待当前运动或使能操作结束' : '';
     const expired = this.document && performance.now() - this.receivedAt >= 1500;
     this.speed?.update(expired ? null : this.document, busy);
     if (this.health && (this.document?.diagnostics || !this.health.hidden)) {

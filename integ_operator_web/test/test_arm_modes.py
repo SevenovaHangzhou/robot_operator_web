@@ -11,11 +11,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from integ_operator_web.arm.console_types import ConsoleError
 from integ_operator_web.arm.idle import ArmIdleEvidence
-from integ_operator_web.arm.jog import JogAccess
 from integ_operator_web.arm.modes import ArmModes, ModeError
-from integ_operator_web.arm.rolling_output import RollingOutput
 from test_arm_console import setup  # noqa: F401
-from test_rolling_output import Port
 
 TARGET = {"left_joint1": 0.3, "left_joint2": 0.2}
 
@@ -80,22 +77,6 @@ def arm_rig(setup, source="rolling"):
     return c, driver, clock, io
 
 
-def jog_rig(setup):
-    c, driver, clock, io = arm_rig(setup, "jtc")
-    c.release("s1")
-    access = JogAccess(c)
-    access.acquire("jog")
-    bridge = NS(
-        _readback=NS(evidence=io.e),
-        rolling_parameters={"joints": list(c.joint_names)},
-        rolling_parameters_at=clock(),
-        rolling_hold=NS(query=lambda names: {n: c.robot.positions[n] for n in names}),
-    )
-    output = c.jog_output = RollingOutput(c, bridge, Port())
-    identity = {"model_sha256": c.model.source_sha256, "joint_names": list(c.joint_names)}
-    return c, driver, clock, io, access, output, identity
-
-
 def test_joint_execution_selects_jtc_before_sending(setup):
     c, driver, _, io = arm_rig(setup)
     assert c.status("s1")["motion_ready"]
@@ -154,44 +135,19 @@ def test_new_mode_reservation_rearms_disconnect_stop_on_the_same_lease(setup):
     assert c._execution.kind == "stop"
 
 
-@pytest.mark.parametrize("command", ["goto", "sequence"])
-def test_saved_pose_and_sequence_select_jtc_once(setup, command):
-    c, driver, _, io = arm_rig(setup)
-    c._pose_store().save("goal", [TARGET[n] for n in c.joint_names])
-    if command == "goto":
-        c.goto_pose("s1", "goal", "leisure")
-    else:
-        c.run_sequence("s1", ["goal"], "leisure")
-    assert io.calls == ["jtc"] and len(driver.sent) == 1
-
-
-def test_jog_selects_rolling_before_reserving_its_first_window(setup):
-    c, driver, _, io, _, output, identity = jog_rig(setup)
-    assert output.ready()  # JTC is currently active; this entry can select Rolling.
-    output.begin("jog", identity)
-    assert io.calls == ["rolling"] and io.e.mode_matches("rolling")
-    assert c._jog_busy and not output.sender.sent and not driver.sent
-    assert c.authority.poll()["phase"] == "moving"
-
-
-@pytest.mark.parametrize("bad", ["target", "gear", "model", "disabled", "moving"])
+@pytest.mark.parametrize("bad", ["target", "gear", "disabled", "moving"])
 def test_invalid_request_never_changes_mode_or_publishes(setup, bad):
-    if bad == "model":
-        c, driver, _, io, _, output, identity = jog_rig(setup)
-        action = lambda: output.begin("jog", {**identity, "model_sha256": "wrong"})
-    else:
-        c, driver, _, io = arm_rig(setup)
-        if bad == "disabled":
-            c.robot.enable_state = "IDLE"
-        elif bad == "moving":
-            io.e.rolling_state(NS(state=1, HOLDING=0))
-        action = lambda: c.execute(
+    c, driver, _, io = arm_rig(setup)
+    if bad == "disabled":
+        c.robot.enable_state = "IDLE"
+    elif bad == "moving":
+        io.e.rolling_state(NS(state=1, HOLDING=0))
+    with pytest.raises(ConsoleError):
+        c.execute(
             "s1",
             {**TARGET, "left_joint1": 20} if bad == "target" else TARGET,
             "wrong" if bad == "gear" else "leisure",
         )
-    with pytest.raises(ConsoleError):
-        action()
     assert not io.calls and not driver.sent and not c._mode_busy
 
 
@@ -233,7 +189,7 @@ def test_switch_in_flight_cannot_be_preempted_or_publish_after_cancellation(setu
         with pytest.raises(ConsoleError):
             c.begin_enable("s1")
         with pytest.raises(ConsoleError):
-            JogAccess(c).acquire("other")
+            c.acquire("other")
         if cancel == "expire":
             clock.now += 4
             c.poll_authority()
@@ -244,19 +200,6 @@ def test_switch_in_flight_cannot_be_preempted_or_publish_after_cancellation(setu
         with pytest.raises(ConsoleError):
             pending.result(2)
     assert not driver.sent and not c._mode_busy
-
-
-def test_release_during_jog_switch_prevents_first_window(setup):
-    c, driver, _, io, access, output, identity = jog_rig(setup)
-
-    def release(target):
-        access.release("jog")
-        io.switch(target)
-
-    c.modes.switch = release
-    with pytest.raises(ConsoleError):
-        output.begin("jog", identity)
-    assert not c._jog_busy and not output.sender.sent and not driver.sent
 
 
 @pytest.mark.parametrize("source,target", [("jtc", "rolling"), ("rolling", "jtc"), ("jtc", "jtc")])
@@ -276,17 +219,13 @@ def test_manual_switch_only_selects_hold_and_waits_for_fresh_handoff_evidence(se
     assert c.authority.owner() is None and not driver.sent
 
 
-@pytest.mark.parametrize("bad", ['lease', 'jog_owner', 'feedback', 'enable_busy',
-    'scope_busy', 'moving', 'sequence', 'unknown', 'service', 'goal'])
+@pytest.mark.parametrize("bad", ['lease', 'feedback', 'enable_busy',
+    'scope_busy', 'moving', 'unknown', 'service', 'goal'])
 def test_manual_switch_preserves_motion_and_lease_guards(setup, bad):
     c, driver, clock, io = arm_rig(setup, 'rolling')
     connection = 's1'
     if bad == 'lease':
         connection = 'other'
-    elif bad == 'jog_owner':
-        c.release('s1')
-        JogAccess(c).acquire('jog')
-        connection = 'jog'
     elif bad == 'feedback':
         clock.now += .3
         c.robot.enable_at = clock()
@@ -296,8 +235,6 @@ def test_manual_switch_preserves_motion_and_lease_guards(setup, bad):
         c._scope_busy = True
     elif bad == 'moving':
         c._execution = object()
-    elif bad == 'sequence':
-        c._sequence = object()
     elif bad == 'unknown':
         c._authority_unknown = True
     elif bad == 'service':

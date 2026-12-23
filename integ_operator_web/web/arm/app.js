@@ -1,5 +1,4 @@
 // Arm console page. The server checks every command; this page only proposes targets.
-import { experimentSpeed, receivedSequencesUI } from "./received-sequences.mjs";
 import { collisionNotice, unchanged, watchTarget } from "./target-confirm.mjs";
 import { ArmViewer } from "./viewer.js";
 import { CompletionSound } from "./completion-sound.mjs";
@@ -9,13 +8,8 @@ import { BatteryKeys } from "./battery-keys.mjs";
 import { VacuumPressure } from "./vacuum-pressure.mjs";
 import { VacuumSpeedControls } from "./vacuum-speed-controls.mjs";
 import { headControls } from "../head/app.js";
-import {canSwitch} from '../jog/reach-state.mjs';
 import {ControllerMode} from './controller-mode.mjs';
 import {operationHistory} from '../operation-history.mjs';
-import {SequenceLibrary} from '/arm/sequence-library.mjs';
-import {withReceivedBatches} from './received-batches.mjs';
-
-const ArmSequenceLibrary = withReceivedBatches(SequenceLibrary);
 import {waitingRequest, takeRequest, disconnectRequests, waitingText} from '../pending-request.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -32,9 +26,6 @@ const state = {
   target: {}, // SI: rad for revolute joints, m for prismatic joints
   edited: false, // true once the operator moved a slider since the last sync
   pending: null, // reviewed joint target and gear
-  poses: [],
-  experimentPackage: null,
-  sequence: [], // {name, gear, dwell_s}, in execution order (repeats allowed)
 };
 let viewer = null;
 let socket = null;
@@ -44,61 +35,6 @@ let nextRequest = 1;
 const advisory = new Map(); // Read-only hints must not disable Send or dismiss a confirmation.
 const pending = new Map(); // request id -> {resolve, reject}
 let loadedModelKey = null;
-let received = null;
-let sequenceLibrary = null;
-let loadedViewModelKey = null;
-let cartesianState = null;
-function controlMode(mode) {
-  if (!canSwitch({...state.status, pending: pending.size > 0}, cartesianState)) {
-    toast('请先停止运动、退出接管并释放当前控制权，再切换控制方式', true); return false;
-  }
-  if (!viewer?.measured) { toast('请等待整机模型加载完成', true); return false; }
-  const enabled = mode === 'cartesian';
-  document.body.dataset.controlMode = mode;
-  $('joint-side').hidden = enabled; $('cartesian-controls').hidden = !enabled;
-  $('mode-joints').setAttribute('aria-pressed', String(!enabled));
-  $('mode-cartesian').setAttribute('aria-pressed', String(enabled));
-  for (const [id, active] of [['arm-link', !enabled], ['jog-link', enabled]]) {
-    const link = $(id);
-    link.classList.toggle('on', active);
-    if (active) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
-  }
-  viewer.setCartesianMode(enabled);
-  if (enabled && !$('cartesian-controls').getAttribute('src')) $('cartesian-controls').src = '/arm/cartesian';
-  history.replaceState(null, '', enabled ? '#cartesian' : '#joints');
-  return true;
-}
-// The same-origin child contains controls only. The parent retains the canvas,
-// parsed robot, camera and GPU geometry across all mode switches.
-window.armCartesianHost = {
-  load: async info => {
-    if (!viewer?.measured || !info.shared_view_compatible || info.view_model_key !== loadedViewModelKey) {
-      throw new Error('共享显示模型与当前运动学不一致，请检查 18110 模型配置');
-    }
-  },
-  update: value => { if (document.body.dataset.controlMode === 'cartesian') viewer?.updateCartesian(value); },
-  report: value => { cartesianState = value; },
-  fit: selected => viewer?.frame(selected && cartesianState?.joint_names?.length
-    ? viewer.measured.joints[cartesianState.joint_names[0]] : viewer.measured),
-  focusTCP: () => viewer?.tcp.focus(viewer.camera, viewer.controls),
-  clear: () => viewer?.tcp.clear(),
-  setReach: value => viewer?.tcp.setReach(value),
-  invalidate: () => { viewer?.tcp.setEnabled(false); viewer?.tcp.setReach(null); },
-  activate: () => viewer?.tcp.setEnabled(document.body.dataset.controlMode === 'cartesian'),
-  active: () => document.body.dataset.controlMode === 'cartesian',
-  switchToJoints: () => controlMode('joints'),
-};
-$('mode-joints').addEventListener('click', () => controlMode('joints'));
-$('mode-cartesian').addEventListener('click', () => controlMode('cartesian'));
-$('arm-link').addEventListener('click', event => {
-  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  event.preventDefault(); controlMode('joints');
-});
-$('jog-link').addEventListener('click', event => {
-  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  event.preventDefault(); controlMode('cartesian');
-});
 const completionAudio = new Audio('/static/arm/action-complete.mp3');
 completionAudio.preload = 'auto';
 const completionSound = new CompletionSound(completionAudio, (message) => toast(message, true));
@@ -239,7 +175,6 @@ async function start() {
   viewer = viewer || new ArmViewer($("viewer"));
   openSocket();
   await loadInfo();
-  if (location.hash === '#cartesian') controlMode('cartesian');
 }
 
 async function loadInfo() {
@@ -273,13 +208,8 @@ async function loadInfo() {
   state.gear = state.gear || info.gears[0].name;
   buildGears();
   buildJoints();
-  renderPoses(info.poses);
-  renderSequence();
-  sequenceLibrary.configure(info.pose_identity, info.received_batches);
-  if (info.received_batches) void received.refresh();
   const modelKey = info.urdf + JSON.stringify(info.arm_links || []);
   if (modelKey !== loadedModelKey) {
-    loadedViewModelKey = null;
     $("model-msg").textContent = "正在加载整车模型…";
     $("model-msg").hidden = false;
     try { await viewer.load(info.urdf, info.arm_links || [], (loaded, total) => {
@@ -291,7 +221,6 @@ async function loadInfo() {
       return true;
     }
     loadedModelKey = modelKey;
-    loadedViewModelKey = info.view_model_key;
     renderTargets();
   }
   $("model-msg").textContent = "模型已加载，等待关节数据";
@@ -462,7 +391,7 @@ function renderTargets() {
     (joint) => Math.abs((ghostTarget[joint.name] - positions[joint.name]) * unitFor(joint).scale) > unitFor(joint).changed);
   if (viewer) viewer.setGhost(ghostTarget, Boolean(moving) || differs);
   const editing = state.edited && targetComplete() && state.status?.feedback_fresh &&
-    !moving && !state.status.sequence && document.body.dataset.controlMode !== "cartesian";
+    !moving;
   checkTarget(editing ? {target: state.target, gear: state.gear} : null);
 }
 
@@ -470,7 +399,7 @@ $("sync-btn").addEventListener("click", syncTargets);
 
 // ------------------------------------------------------------------ motion
 function currentTarget(request) {
-  return !$("send-btn").disabled && !state.status?.sequence && unchanged(request, state);
+  return !$("send-btn").disabled && unchanged(request, state);
 }
 
 async function openConfirm() {
@@ -518,233 +447,6 @@ $("confirm").addEventListener("close", async () => {
 $("send-btn").addEventListener("click", openConfirm);
 $("stop-btn").addEventListener("click", () => guarded(() => post("/api/stop")));
 
-// ------------------------------------------------------------------ poses
-$("pose-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const name = $("pose-name").value.trim();
-  try {
-    await post("/api/save_pose", { name });
-  } catch (error) {
-    if (!error.message.includes("已存在") || !confirm(`覆盖已有位姿「${name}」？`)) {
-      if (!error.message.includes("已存在")) toast(error.message, true);
-      return;
-    }
-    if (!(await guarded(() => post("/api/save_pose", { name, overwrite: true })))) return;
-  }
-  $("pose-name").value = "";
-  toast(`已保存位姿「${name}」`);
-});
-
-function renderPoses(poses) {
-  if (JSON.stringify(poses) === JSON.stringify(state.poses)) return;
-  state.poses = poses;
-  if (sequenceLibrary?.key) void sequenceLibrary.refreshReceivedSequences?.();
-  drawPoseRows(poses);
-  // Keep invalid references visible so the operator can repair a draft.
-  if (state.info) renderSequence();
-  updateButtons();
-}
-
-function drawPoseRows(poses) {
-  $("poses").replaceChildren(...poses.filter(p => !sequenceLibrary?.isReceivedPose?.(p)).map((pose) => {
-    const item = document.createElement("li");
-    const label = document.createElement("span");
-    label.textContent = pose.name;
-    const saved = document.createElement("small");
-    saved.textContent = (pose.saved_at || "").slice(5, 16).replace("T", " ");
-    const go = document.createElement("button");
-    go.type = "button";
-    go.className = "small primary motion";
-    go.textContent = "到达";
-    go.dataset.incompatible = String(pose.compatible === false);
-    go.title = pose.compatible === false ? '请先核对该位姿与当前机器/模型的兼容性' : '';
-    go.addEventListener("click", async () => {
-      // Saved poses go straight to execution; the server keeps every motion check.
-      Object.assign(state.target, pose.joints);
-      state.edited = true;
-      renderTargets();
-      await guarded(() => post("/api/goto_pose", { name: pose.name, gear: state.gear }));
-    });
-    const add = document.createElement("button");
-    add.type = "button";
-    add.className = "small add";
-    add.textContent = "+ 序列";
-    add.dataset.incompatible = String(pose.compatible === false);
-    add.addEventListener("click", () => {
-      if (state.experimentPackage) return toast("请先清空已载入动作包，再编辑普通序列", true);
-      const dwell = defaultDwell();
-      if (dwell === null) return;
-      if (state.sequence.length >= 50) return toast("序列最多 50 个位姿", true);
-      state.sequence.push({ name: pose.name, gear: state.gear, dwell_s: dwell });
-      renderSequence();
-    });
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "small";
-    remove.textContent = "删除";
-    remove.addEventListener("click", () => {
-      if (confirm(`删除位姿「${pose.name}」？`)) {
-        guarded(() => post("/api/delete_pose", { name: pose.name }));
-      }
-    });
-    item.append(label, saved, go, add, remove);
-    if (pose.compatible === false) {
-      const review = document.createElement('button'); review.type = 'button'; review.className = 'small'; review.textContent = '核对模型';
-      review.addEventListener('click', async () => {
-        Object.assign(state.target, pose.joints); state.edited = true; renderTargets();
-        const values = state.info.joints.map(joint => {
-          const unit = unitFor(joint); return `${joint.name}: ${(pose.joints[joint.name] * unit.scale).toFixed(2)} ${unit.unit}`;
-        }).join('\n');
-        if (confirm(`确认位姿「${pose.name}」适用于当前机器、模型和标定？\n${values}\n确认只更新兼容性记录，不会运动。`)) {
-          await guarded(() => post('/api/review_pose', {name: pose.name}));
-        }
-      });
-      item.append(review);
-    }
-    return item;
-  }));
-}
-
-function renderSequence() {
-  const running = state.status && state.status.sequence;
-  const steps = running ? running.steps : state.sequence;
-  $("sequence").replaceChildren(...steps.map((step, index) => {
-    const item = document.createElement("li");
-    const label = document.createElement("span");
-    const pose = state.poses.find(pose => pose.name === step.name);
-    label.textContent = step.name + (!state.experimentPackage && (!pose || pose.compatible === false) ? ' · 位姿待核对' : '');
-    label.className = "sequence-name";
-    const speed = document.createElement("select");
-    speed.setAttribute("aria-label", `第 ${index + 1} 段速度`);
-    const scoped = experimentSpeed(step, running, state.experimentPackage);
-    const choices = scoped ? [scoped] : [...state.info.gears].sort((a, b) => a.velocity_deg_s - b.velocity_deg_s);
-    speed.replaceChildren(...choices.map((gear) => {
-      const option = document.createElement("option");
-      option.value = gear.name;
-      option.textContent = gear.label;
-      return option;
-    }));
-    speed.value = step.gear;
-    speed.disabled = Boolean(running || state.experimentPackage);
-    speed.addEventListener("change", () => {
-      step.gear = speed.value; sequenceLibrary.persist();
-      $('sequence-preview-result').textContent = '草稿已更改，请重新预览。';
-    });
-    const dwellLabel = document.createElement("label");
-    dwellLabel.textContent = "停留 ";
-    const dwell = document.createElement("input");
-    dwell.type = "number";
-    dwell.min = "0";
-    dwell.step = "0.1";
-    dwell.value = String(step.dwell_s);
-    dwell.setAttribute("aria-label", `第 ${index + 1} 段停留秒数`);
-    dwell.disabled = Boolean(running || state.experimentPackage);
-    dwell.addEventListener('input', () => {
-      const value = Number(dwell.value);
-      if (dwell.value.trim() && Number.isFinite(value) && value >= 0) {
-        step.dwell_s = value; sequenceLibrary.persist();
-        $('sequence-preview-result').textContent = '草稿已更改，请重新预览。';
-      }
-    });
-    dwell.addEventListener("change", () => {
-      const value = Number(dwell.value);
-      if (dwell.value.trim() && Number.isFinite(value) && value >= 0) { step.dwell_s = value; sequenceLibrary.persist(); }
-      else { dwell.value = String(step.dwell_s); toast("停留时间必须为非负有限秒数", true); }
-    });
-    dwellLabel.append(dwell, " 秒");
-    item.append(label, speed, dwellLabel);
-    if (running) {
-      item.classList.toggle("done", index < running.index);
-      item.classList.toggle("current", index === running.index);
-    } else if (!state.experimentPackage) {
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "small remove";
-      remove.textContent = "×";
-      remove.title = "移出序列";
-      remove.addEventListener("click", () => {
-        state.sequence.splice(index, 1);
-        renderSequence();
-      });
-      item.append(remove);
-      for (const [title, direction] of [['上移', -1], ['下移', 1], ['复制', 0]]) {
-        const action = document.createElement('button'); action.type = 'button'; action.className = 'small'; action.textContent = title;
-        action.disabled = direction === -1 && index === 0 || direction === 1 && index === steps.length - 1 || direction === 0 && steps.length >= 50;
-        action.addEventListener('click', () => {
-          if (direction) [state.sequence[index], state.sequence[index + direction]] = [state.sequence[index + direction], state.sequence[index]];
-          else state.sequence.splice(index + 1, 0, {...step});
-          renderSequence();
-        });
-        item.append(action);
-      }
-    }
-    return item;
-  }));
-  $("sequence-empty").hidden = steps.length > 0;
-  $("sequence-count").textContent = running
-    ? `${running.dwelling ? `停留中 ${running.dwell_remaining_s.toFixed(1)}s` : "执行中"} ${Math.min(running.index + 1, running.total)} / ${running.total}`
-    : steps.length ? `${steps.length} 个位姿` : "";
-  updateButtons();
-  if (!running && !state.experimentPackage) sequenceLibrary?.persist();
-}
-
-async function previewSequence(steps = state.sequence, batch = null) {
-  const result = await post('/api/preview_sequence', {steps, received_id: batch?.id});
-  if (batch && sequenceLibrary.receivedDraft() !== batch) throw Error('已切换接收批次，请重新预览。');
-  $('sequence-preview-result').textContent = result.steps.map((step, index) => step.valid
-    ? `${index + 1}. ${batch?.labels.get(step.name) || step.name}：运动约 ${step.motion_s.toFixed(1)} s，停留 ${step.dwell_s.toFixed(1)} s`
-    : `${index + 1}. ${batch?.labels.get(step.name) || step.name}：${step.message}`).join('\n') +
-    (result.valid ? `\n合计约 ${result.total_s.toFixed(1)} s（以执行结果为准）` : '\n请修正上述步骤后再执行');
-  return result;
-}
-$('sequence-preview').addEventListener('click', () => guarded(previewSequence));
-
-$("sequence-run").addEventListener("click", async () => {
-  if (!state.sequence.length && !sequenceLibrary?.receivedActive?.()) return;
-  if (state.experimentPackage) {
-    if (!confirm(`播放收到的序列「${state.experimentPackage.preset_id}」？\n请核对现场、载荷、起点和周边空间；点击后机械臂将运动。`)) return;
-    await guarded(async () => {
-      const command = received.model.command();
-      const result = await post("/api/run_experiment_package", command);
-      toast(result.reused ? "此包已有执行记录，未重复播放" : "已提交机器人本地执行");
-      await received.refresh();
-    });
-  } else await guarded(async () => {
-    const batch = sequenceLibrary.receivedDraft();
-    const steps = batch?.steps || state.sequence;
-    const snapshot = JSON.stringify(steps);
-    const result = await previewSequence(steps, batch);
-    if (!result.valid) return;
-    if (batch !== sequenceLibrary.receivedDraft() || $("sequence-run").disabled ||
-        snapshot !== JSON.stringify(batch?.steps || state.sequence))
-      throw Error('批次、草稿或控制状态已变化，请重新核对。');
-    if (confirm(`${batch ? batch.label + "\n" : ""}依次执行 ${steps.length} 个位姿？预计 ${result.total_s.toFixed(1)} 秒（含停留）。\n请核对整段预览和现场空间。`)) {
-      return post('/api/run_sequence', {steps, received_id: batch?.id, preview_id: result.preview_id});
-    }
-  });
-});
-function defaultDwell() {
-  const input = $("sequence-dwell");
-  const value = Number(input.value);
-  if (!input.value.trim() || !Number.isFinite(value) || value < 0) {
-    toast("停留时间必须为非负有限秒数", true);
-    return null;
-  }
-  return value;
-}
-$("sequence-apply").addEventListener("click", () => {
-  if (state.experimentPackage) return;
-  const dwell = defaultDwell();
-  if (dwell === null) return;
-  state.sequence = state.sequence.map((step) => ({ ...step, gear: state.gear, dwell_s: dwell }));
-  renderSequence();
-});
-$("sequence-clear").addEventListener("click", () => {
-  state.experimentPackage = null; received?.model.clear();
-  state.sequence = [];
-  renderSequence();
-});
-
 // ------------------------------------------------------------------ lease / enable
 $("lease-btn").addEventListener("click", () => {
   const mine = state.status && state.status.lease === "you";
@@ -776,18 +478,13 @@ function setChip(id, text, kind = "") {
 }
 
 function onStatus(status) {
-  controllerMode.update(status, {cartesian: cartesianState});
+  controllerMode.update(status);
   vacuumPressure.update(status.vacuum_pressure);
   vacuumControls.setAccess(status);
   batteryKeys.setAccess(status);
   completionSound.update(status);
   const wasMoving = Boolean(state.status && state.status.moving);
-  const sequenceChanged =
-    JSON.stringify((state.status && state.status.sequence) || null) !==
-    JSON.stringify(status.sequence || null);
   state.status = status;
-  if (sequenceChanged) renderSequence();
-  if (status.poses) renderPoses(status.poses);
   // After a move (or stop) the sliders follow the measured pose again.
   if (state.info && (!state.edited || wasMoving) && !status.moving) syncTargets();
   setChip("conn-chip", status.feedback_fresh ? "反馈正常" : "反馈超时", status.feedback_fresh ? "ok" : "bad");
@@ -825,145 +522,31 @@ function renderProgress(moving) {
   if (!moving) return;
   const fraction = moving.duration_s > 0 ? Math.min(moving.elapsed_s / moving.duration_s, 1) : 1;
   element.querySelector("i").style.width = `${(fraction * 100).toFixed(1)}%`;
-  const what = moving.kind === "stop" ? "正在停止" : moving.label ? `前往「${moving.label}」` : "运动中";
+  const what = moving.kind === "stop" ? "正在停止" : "运动中";
   element.querySelector("span").textContent =
     `${what} ${moving.elapsed_s.toFixed(1)} / ${moving.duration_s.toFixed(1)} s`;
 }
 
 function updateButtons() {
-  sequenceLibrary?.update();
   const status = state.status;
   const mine = status && status.lease === "you";
   const moving = Boolean(status && (status.moving || status.control_mode?.switching));
   const busy = status && status.enable.busy;
   const ready = status && status.motion_ready && mine && !moving && !pending.size;
-  $("send-btn").disabled = !ready || !state.info || Boolean(status?.sequence);
+  $("send-btn").disabled = !ready || !state.info;
   if ($("confirm").open && $("send-btn").disabled) $("confirm").close("cancel");
-  const sequencing = Boolean(status && status.sequence);
-  $("stop-btn").disabled = !moving && !sequencing;
+  $("stop-btn").disabled = !moving;
   $("sync-btn").disabled = moving;
   $("enable-btn").disabled = !mine || moving || busy || (status && status.enable.state === "ENABLED");
   $("disable-btn").disabled = !mine || moving || busy || (status && status.enable.state !== "ENABLED");
   // Only offered when enable_manager reports FAILED; enable_manager still decides.
   $("reset-btn").disabled = !mine || moving || busy || !(status && status.enable.state === "FAILED");
   $("reset-btn").hidden = !(status && status.enable.state === "FAILED");
-  $("pose-form").querySelector("button").disabled = !mine || moving || !(status && status.feedback_fresh);
   for (const row of $("joints").children) {
     for (const input of row.querySelectorAll("input")) input.disabled = moving;
   }
-  for (const button of $("poses").querySelectorAll("button.motion")) button.disabled = !ready || sequencing || button.dataset.incompatible === 'true';
-  for (const button of $("poses").querySelectorAll("button.add")) button.disabled = sequencing || Boolean(state.experimentPackage) || button.dataset.incompatible === 'true';
-  $('sequence-preview').disabled = sequenceLibrary?.receivedActive?.() || !state.info || !state.sequence.length || Boolean(state.experimentPackage) || sequencing || Boolean(pending.size);
-  for (const button of $("poses").querySelectorAll("button:not(.motion):not(.add)")) button.disabled = !mine;
-  $("sequence-run").disabled = !ready || sequencing || !(sequenceLibrary?.receivedActive?.() || state.sequence.length) ||
-    Boolean(state.experimentPackage && (!received || received.model.reason(received.model.rows.find(r => r.package_id === state.experimentPackage.package_id))));
-  $("sequence-run").textContent = state.experimentPackage ? "播放收到的序列" :
-    sequenceLibrary?.receivedActive?.() ? "人工执行" : "依次执行";
-  received?.update();
-  sequenceLibrary?.updateReceivedAction?.();
-  $("sequence-dwell").disabled = sequencing;
-  $("sequence-apply").disabled = sequencing || !state.sequence.length || Boolean(state.experimentPackage);
-  $("sequence-clear").disabled = sequencing || !state.sequence.length;
 }
 setInterval(() => { $('request-wait').textContent = waitingText(pending); }, 500);
-
-// Saved test presets: prepare the existing editor only. Execution stays manual.
-(async () => {
-  const { preparePreset } = await import("./sequence-presets.mjs");
-  const response = await fetch("/static/arm/sequence-presets.json", { cache: "no-store" });
-  if (!response.ok) throw new Error("测试序列预设读取失败");
-  const catalog = await response.json();
-  const list = $("sequence");
-  const row = document.createElement("div");
-  row.className = "row";
-  const select = document.createElement("select");
-  select.id = "test-sequence-preset";
-  select.setAttribute("aria-label", "测试序列预设");
-  const groups = new Map();
-  for (const preset of catalog.presets) {
-    const groupName = preset.group || "其他预设";
-    if (!groups.has(groupName)) {
-      const group = document.createElement("optgroup");
-      group.label = groupName;
-      groups.set(groupName, group);
-      select.append(group);
-    }
-    const option = document.createElement("option");
-    option.value = preset.id;
-    option.textContent = preset.label;
-    option.disabled = Boolean(preset.blocked_reason);
-    if (preset.blocked_reason) option.title = preset.blocked_reason;
-    groups.get(groupName).append(option);
-  }
-  select.value = "j2-settled-three-rounds";
-  const load = document.createElement("button");
-  load.type = "button";
-  load.id = "test-sequence-load";
-  load.textContent = "载入序列（不执行）";
-  load.addEventListener("click", () => {
-    try {
-      if (!state.info || !state.status) throw new Error("请先登录并等待操作台状态更新");
-      const prepared = preparePreset(catalog, select.value, state.poses, state.status, state.info.gears);
-      state.experimentPackage = null; received?.model.clear();
-      state.sequence = prepared.names.map((name) => ({ name, gear: prepared.gear, dwell_s: prepared.dwell_s }));
-      state.gear = prepared.gear;
-      $("sequence-dwell").value = String(prepared.dwell_s);
-      buildGears();
-      renderSequence();
-      toast(`已载入：${prepared.gear}，${prepared.names.length} 个位姿，${prepared.dwell_s ? `每点停留 ${prepared.dwell_s} 秒` : "连续执行"}；核对后再点“依次执行”`);
-    } catch (error) {
-      toast(error.message, true);
-    }
-  });
-  row.append(select, load);
-  const note = document.createElement("p");
-  note.className = "hint";
-  note.textContent = "载入会自动设置档位和停留时间，不会立即运动。T4整组：13个位姿、三轮，每点停留8秒，最终返回零位；请选择“T4：整组三轮自动执行”。原T4分步选项仍为每点2秒。";
-  list.parentNode.insertBefore(row, list);
-  list.parentNode.insertBefore(note, list);
-})().catch((error) => toast(`测试序列入口不可用：${error.message}`, true));
-
-received = receivedSequencesUI({
-  state, render: () => state.info && renderSequence(), toast,
-  onPreviews: rows => sequenceLibrary?.showPreviewReceipts?.(rows),
-  batchLoaded: () => sequenceLibrary?.receivedActive?.(),
-});
-sequenceLibrary = new ArmSequenceLibrary($('sequence').parentNode, {
-  getSteps: () => state.sequence,
-  load: steps => { state.sequence = steps; renderSequence(); toast('已载入序列草稿，尚未执行'); },
-  locked: () => Boolean(state.status?.sequence || state.experimentPackage), toast,
-});
-sequenceLibrary.reviewStatus = () => state.status;
-sequenceLibrary.refreshPoseRows = () => { drawPoseRows(state.poses); updateButtons(); };
-sequenceLibrary.refreshControls = updateButtons;
-sequenceLibrary.reviewReceived = (package_id, sequence_id, review_id) =>
-  post('/api/review_received_poses', {package_id, sequence_id, review_id});
-sequenceLibrary.runReceivedBundle = async (batches) => {
-  if (!Array.isArray(batches) || !batches.length) throw new Error('整组动作包为空');
-  const waitIdle = async (waitForStart = false) => {
-    const deadline = Date.now() + 24 * 60 * 60 * 1000;
-    if (waitForStart) {
-      while (!state.status?.sequence) {
-        if (Date.now() > deadline) throw new Error('等待整组执行开始超时');
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-    }
-    while (state.status?.sequence) {
-      if (Date.now() > deadline) throw new Error('等待整组执行状态超时');
-      await new Promise(resolve => setTimeout(resolve, 250));
-    }
-    const last = state.status?.last_result || '';
-    if (/序列中止|序列已取消|失败|停止失败|运动未完成/.test(last)) throw new Error(last);
-  };
-  for (const batch of batches) {
-    if (state.status?.sequence) await waitIdle();
-    const steps = batch.steps;
-    const preview = await post('/api/preview_sequence', {steps, received_id: batch.id});
-    if (!preview.valid) throw new Error(`批次「${batch.label}」预览未通过`);
-    await post('/api/run_sequence', {steps, received_id: batch.id, preview_id: preview.preview_id});
-    await waitIdle(true);
-  }
-};
 
 // An existing session (e.g. from the chassis page) connects directly; otherwise 4401 shows login.
 start();

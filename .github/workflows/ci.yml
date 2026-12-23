@@ -96,11 +96,11 @@ jobs:
           echo "PYTHONPATH=/tmp/operator-yomk/lib/python3.10/site-packages" >> "$GITHUB_ENV"
       - name: Build
         run: |
-          python3 -m pip install -r src/robot_operator_web/requirements-jog.txt
+          python3 -m pip install -r src/robot_operator_web/requirements-target.txt
           source /opt/ros/humble/setup.bash
-          colcon build --packages-up-to robot_cartesian_motion --event-handlers console_cohesion+
+          colcon build --packages-up-to integ_operator_web --event-handlers console_cohesion+
       - name: Test
         run: |
           source /opt/ros/humble/setup.bash
-          colcon test --packages-select integ_operator_web robot_cartesian_motion --event-handlers console_cohesion+
+          colcon test --packages-select integ_operator_web --event-handlers console_cohesion+
           colcon test-result --verbose

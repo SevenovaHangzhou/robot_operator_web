@@ -1,9 +1,4 @@
-"""Shared arm-resource arbitration for a single command gateway.
-
-Both the joint console and Cartesian jog must use the SAME instance. This is
-an in-process web command-admission component, not a distributed lock or ROS transport.
-The arm and jog WebSocket entries share the instance owned by ArmConsole.
-"""
+"""Shared arm-resource arbitration for a single command gateway."""
 
 from dataclasses import dataclass
 import math
@@ -83,7 +78,7 @@ class ArmAuthority:
                     entry,
                     client,
                 ):
-                    raise ConsoleError("lease_busy", "关节操作台或末端点动页面已持有双臂控制权")
+                    raise ConsoleError("lease_busy", "其他连接已持有双臂控制权")
                 self._require(self.permit)
             else:
                 self.permit = ArmPermit(entry, client, secrets.token_urlsafe(24))
@@ -102,7 +97,7 @@ class ArmAuthority:
             self._require(permit)
 
     def begin_motion(self, permit):
-        """Reserve before submitting any action or opening a Rolling session."""
+        """Reserve before submitting an action, switching modes or changing the scope."""
         with self.lock:
             self._require(permit)
             if self.phase != "leased":

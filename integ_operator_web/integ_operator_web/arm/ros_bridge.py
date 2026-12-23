@@ -33,13 +33,8 @@ from .trajectory import TrajectoryPoint
 from .readback import ArmReadback
 from .mode_service import ModeService
 from .modes import ArmModes
-from .rolling_hold import RollingHold
-from .rolling_rejection import RollingRejections
 
 CAPABILITY = "arm_joint_trajectory"
-ROLLING_PARAMETERS = ["joints", "joint_position_lower", "joint_position_upper", "joint_velocity_limits",
-                      "joint_acceleration_limits", "position_margin",
-                      "buffer_capacity", "max_horizon_ms", "update_timeout_ms", "replace_lead_ms"]
 ENABLE_DIAGNOSTIC = "/robot/rt_control/enable_manager"
 
 
@@ -103,11 +98,6 @@ class RosBridge(Node):
         self._standstill_parameters = None
         self._controller_parameters = None
         self._readback = None
-        self._rolling_parameters = None
-        self.rolling_hold = None
-        self.rolling_rejections = None
-        self.rolling_parameters = None
-        self.rolling_parameters_at = -float("inf")
         self.create_timer(0.5, self._refresh, callback_group=self._group)
 
     def attach_console(self, console):
@@ -188,9 +178,6 @@ class RosBridge(Node):
             self._request("standstill_joints", self._standstill_parameters,
                 GetParameters.Request(names=names),
                 lambda response: self._received_standstill_joints(groups, response))
-        if self._rolling_parameters is not None:
-            self._request("rolling_parameters", self._rolling_parameters,
-                          GetParameters.Request(names=ROLLING_PARAMETERS), self._received_rolling_parameters)
         if self._controller_parameters is not None:
             self._request(
                 "joints",
@@ -211,12 +198,6 @@ class RosBridge(Node):
             self._manager = managers[0].name
             self._standstill_parameters = self.create_client(
                 GetParameters, f"/{self._manager}/get_parameters", callback_group=self._group)
-        for item in response.controller:
-            if item.type.endswith("/RollingTrajectoryController") and self._rolling_parameters is None:
-                self._rolling_parameters = self.create_client(
-                    GetParameters, f"/{item.name}/get_parameters", callback_group=self._group)
-                self.rolling_hold = RollingHold(self, item.name, self._group)
-                self.rolling_rejections = RollingRejections(self, item.name, self._group)
         self._readback.evidence.controllers(response.controller, self._controller)
         active = any(
             c.name == self._controller and c.state == "active" for c in response.controller
@@ -239,13 +220,6 @@ class RosBridge(Node):
             self._standstill_group = group
         self._readback.motion_joints = joints.get(group, ())
         self._readback.motion_joints_at = time.monotonic()
-
-    def _received_rolling_parameters(self, response):
-        fields = {2: "integer_value", 3: "double_value", 8: "double_array_value", 9: "string_array_value"}
-        if len(response.values) == len(ROLLING_PARAMETERS) and all(v.type in fields for v in response.values):
-            self.rolling_parameters = {n: list(getattr(v, fields[v.type])) if v.type in (8, 9)
-                                       else getattr(v, fields[v.type]) for n, v in zip(ROLLING_PARAMETERS, response.values)}
-            self.rolling_parameters_at = time.monotonic()
 
     def _received_joints(self, response) -> None:
         joints = list(response.values[0].string_array_value) if response.values else []
@@ -302,7 +276,6 @@ class RosBridge(Node):
         start: float,
         *,
         start_delay: float = 0.0,
-        trace=None,
         takeover_deadline: Optional[float] = None,
     ) -> float:
         action = self._action
@@ -310,8 +283,6 @@ class RosBridge(Node):
             raise RuntimeError("轨迹 action 不可用")
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = list(joints)
-        if trace is not None:
-            points = tuple(points)
         for point in points:
             goal.trajectory.points.append(
                 JointTrajectoryPoint(
@@ -327,10 +298,6 @@ class RosBridge(Node):
             start = max(start, time.monotonic() + start_delay)
         stamp = self.get_clock().now() + RosDuration(seconds=start - time.monotonic())
         goal.trajectory.header.stamp = stamp.to_msg()
-        if trace is not None:
-            trace.event("submitted", {"header_ns": int(stamp.nanoseconds), "joint_names": list(joints),
-                "point_count": len(points), "duration_s": points[-1].time,
-                "final_q_rad": list(points[-1].positions)})
 
         def accepted(future) -> None:
             try:
@@ -343,17 +310,6 @@ class RosBridge(Node):
                 self._readback.evidence.resolved()
                 done(False, "控制器拒绝轨迹（请查JTC日志：点数上限、起点一致性或参数校验）")
                 return
-            if trace is not None:
-                try:
-                    trace.event("accepted", {"goal_id": bytes(handle.goal_id.uuid).hex(),
-                        "ros_time_ns": int(self.get_clock().now().nanoseconds)})
-                except Exception as exc:
-                    try:
-                        handle.cancel_goal_async()
-                    finally:
-                        self._readback.evidence.resolved(unknown=True)
-                        done(False, f"实验事件记录失败；停止未确认：{exc}")
-                    return
             with self._lock:
                 self._goal = handle
 
@@ -366,15 +322,6 @@ class RosBridge(Node):
                     return
                 result = wrapped.result
                 ok = wrapped.status == 4 and result.error_code == 0  # STATUS_SUCCEEDED
-                if trace is not None:
-                    try:
-                        trace.event("result", {"success": ok, "goal_id": bytes(handle.goal_id.uuid).hex(),
-                            "ros_time_ns": int(self.get_clock().now().nanoseconds),
-                            "controller_status": wrapped.status, "error_code": result.error_code})
-                    except Exception as exc:
-                        self._readback.evidence.resolved(unknown=True)
-                        done(False, f"实验事件记录失败：{exc}")
-                        return
                 self._readback.evidence.resolved()
                 done(
                     ok,
@@ -390,8 +337,6 @@ class RosBridge(Node):
 
         if takeover_deadline is not None and time.monotonic() >= takeover_deadline:
             raise RuntimeError("停车发送已超过接管时刻；取消/保持及受限停止未确认")
-        if trace is not None and time.monotonic() >= start:
-            raise RuntimeError("实验记录超过轨迹起始时刻；未发送过期轨迹")
         self._readback.evidence.submitted()
         try:
             action.send_goal_async(goal).add_done_callback(accepted)

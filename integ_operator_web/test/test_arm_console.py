@@ -1,10 +1,8 @@
-"""Console admission checks, poses and Robot Model handling with a fake driver. No ROS."""
+"""Console admission checks and Robot Model handling with a fake driver. No ROS."""
 
-from dataclasses import replace
 import math
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -19,7 +17,6 @@ from integ_operator_web.arm.model import (  # noqa: E402
     resolve_mesh,
     without_visuals,
 )
-from integ_operator_web.arm.poses import PoseStore  # noqa: E402
 from integ_operator_web.arm.trajectory import plan_move  # noqa: E402
 
 CONFIG = {
@@ -88,10 +85,10 @@ class Driver:
 
 
 @pytest.fixture
-def setup(tmp_path):
+def setup():
     clock, driver = Clock(), Driver()
     console = ArmConsole(
-        config_from_mapping(CONFIG), "left_arm_jtc", driver, tmp_path / "poses.json", clock
+        config_from_mapping(CONFIG), "left_arm_jtc", driver, clock=clock
     )
     console.set_model(load_arm_model(URDF, JOINTS))
     console.update(
@@ -320,19 +317,6 @@ def test_failed_stop_falls_back_to_controller_hold(setup):
     assert driver.cancelled == 1
 
 
-def test_poses_save_list_and_goto(setup, tmp_path):
-    console, driver, _ = setup
-    console.save_pose("s1", " 抓取位 ", overwrite=False)
-    with pytest.raises(ConsoleError, match="已存在"):
-        console.save_pose("s1", "抓取位", overwrite=False)
-    console.update(positions={"left_joint1": 0.3, "left_joint2": 0.2})
-    console.goto_pose("s1", "抓取位", "leisure")
-    assert driver.sent[0][1][-1].positions == pytest.approx((0.0, 0.2))
-    reloaded = PoseStore(tmp_path / "poses.json", JOINTS)
-    assert [pose["name"] for pose in reloaded.list()] == ["抓取位"]
-    assert PoseStore(tmp_path / "poses.json", ["other"]).list() == []
-
-
 def test_mesh_lookup_accepts_symlink_installed_meshes(tmp_path):
     source = tmp_path / "src/meshes"
     source.mkdir(parents=True)
@@ -347,315 +331,6 @@ def test_mesh_lookup_accepts_symlink_installed_meshes(tmp_path):
     found = resolve_mesh("pkg/meshes/a.stl", lookup)
     assert found is not None and found.read_bytes() == b"solid a"
     assert resolve_mesh("pkg/../src/meshes/a.stl", lookup) is None
-
-
-def _sequence_console(setup):
-    console, driver, clock = setup
-    console._spawn = lambda job: job()  # noqa: SLF001 - run the next step synchronously
-    console.update(enable_at=clock.now + 100, controller_at=clock.now + 100)
-    console.save_pose("s1", "A", overwrite=False)  # (0.0, 0.2)
-    console.update(positions={"left_joint1": 0.5, "left_joint2": 0.2})
-    console.save_pose("s1", "B", overwrite=False)  # (0.5, 0.2)
-    return console, driver, clock
-
-
-def _arrive(console, driver, clock, index, success=True):
-    """Report the trajectory ``index`` as finished at its last point."""
-    _, points, done = driver.sent[index]
-    clock.now += 0.1
-    console.update(positions=dict(zip(JOINTS, points[-1].positions)), feedback_at=clock.now)
-    done(success, "" if success else "aborted")
-
-
-def test_sequence_visits_poses_in_order_with_repeats(setup):
-    console, driver, clock = _sequence_console(setup)
-    assert console.run_sequence("s1", ["A", "B", "A"], "leisure") == {"total": 3}
-    status = console.status("s1")
-    assert status["sequence"] == {"names": ["A", "B", "A"], "index": 0, "total": 3,
-                                   "dwell_s": 0.0, "dwelling": False, "dwell_remaining_s": 0.0,
-                                   "steps": [{"name": name, "gear": "leisure", "dwell_s": 0.0}
-                                             for name in ["A", "B", "A"]]}
-    assert status["moving"]["label"] == "1/3 A"
-    for index, goal in enumerate([(0.0, 0.2), (0.5, 0.2), (0.0, 0.2)]):
-        assert driver.sent[index][1][-1].positions == pytest.approx(goal)
-        _arrive(console, driver, clock, index)
-    assert len(driver.sent) == 3
-    status = console.status("s1")
-    assert status["sequence"] is None and status["moving"] is None
-    assert status["last_result"] == "序列完成（3 个位姿）"
-
-
-def test_sequence_skips_a_pose_that_is_already_reached(setup):
-    console, driver, clock = _sequence_console(setup)  # currently at B
-    console.run_sequence("s1", ["B", "A"], "leisure")
-    assert len(driver.sent) == 1
-    assert driver.sent[0][1][-1].positions == pytest.approx((0.0, 0.2))
-    assert console.status("s1")["moving"]["label"] == "2/2 A"
-
-
-def test_stop_cancels_the_rest_of_the_sequence(setup):
-    console, driver, clock = _sequence_console(setup)
-    console.run_sequence("s1", ["A", "B"], "leisure")
-    clock.now += 0.5
-    console.update(feedback_at=clock.now)
-    assert console.stop()["stopping"] is True
-    assert console.status("s1")["sequence"] is None
-    driver.sent[1][2](True, "")  # stop finished
-    assert len(driver.sent) == 2
-    assert console.status("s1")["last_result"] == "已停止"
-
-
-def test_failed_step_aborts_the_sequence(setup):
-    console, driver, clock = _sequence_console(setup)
-    console.run_sequence("s1", ["A", "B"], "leisure")
-    _arrive(console, driver, clock, 0, success=False)
-    status = console.status("s1")
-    assert status["sequence"] is None and len(driver.sent) == 1
-    assert status["last_result"].startswith("序列中止（1/2 A）")
-
-
-def test_sequence_checks_every_pose_before_moving(setup):
-    console, driver, _ = _sequence_console(setup)
-    with pytest.raises(ConsoleError, match="第 2 个"):
-        console.run_sequence("s1", ["A", "缺失"], "leisure")
-    with pytest.raises(ConsoleError, match="至少一个"):
-        console.run_sequence("s1", [], "leisure")
-    with pytest.raises(ConsoleError, match="控制权"):
-        console.run_sequence("s2", ["A"], "leisure")
-    console.update(enable_state="IDLE")
-    with pytest.raises(ConsoleError, match="未使能"):
-        console.run_sequence("s1", ["A"], "leisure")
-    assert not driver.sent and console.status("s1")["sequence"] is None
-
-
-def _dwell_console(setup):
-    console, driver, clock = _sequence_console(setup)
-    jobs = []
-    console._spawn = jobs.append
-
-    def wait(seconds):
-        clock.now += seconds
-        console.touch('s1')
-        console.update(feedback_at=clock.now, enable_at=clock.now, controller_at=clock.now)
-
-    console._wait = wait
-    return console, driver, clock, jobs
-
-
-@pytest.mark.parametrize('dwell', [2, 8])
-def test_dwell_waits_full_two_seconds_and_includes_final_pose(setup, dwell):
-    console, driver, clock, jobs = _dwell_console(setup)
-    console.run_sequence('s1', ['A', 'B'], 'leisure', dwell)
-    _arrive(console, driver, clock, 0)
-    arrived = clock.now
-    state = console.status('s1')['sequence']
-    assert state['dwelling'] and state['dwell_remaining_s'] == dwell
-    assert len(driver.sent) == 1
-    times = []
-    wait = console._wait
-
-    def inspect(seconds):
-        assert len(driver.sent) == 1
-        times.append(clock.now)
-        wait(seconds)
-
-    console._wait = inspect
-    jobs.pop(0)()
-    assert times and clock.now - arrived >= dwell
-    assert len(driver.sent) == 2
-    console._wait = wait
-    _arrive(console, driver, clock, 1)
-    assert console.status('s1')['sequence']['dwelling']
-    jobs.pop(0)()
-    assert console.status('s1')['sequence'] is None
-
-
-def test_already_reached_pose_still_dwells(setup):
-    console, driver, clock, jobs = _dwell_console(setup)
-    console.run_sequence('s1', ['B', 'A'], 'leisure', 2)
-    assert not driver.sent
-    assert console.status('s1')['sequence']['dwelling']
-    jobs.pop(0)()
-    assert len(driver.sent) == 1 and clock.now >= 102
-
-
-def test_stop_during_dwell_and_old_worker_cannot_advance_new_sequence(setup):
-    console, driver, clock, jobs = _dwell_console(setup)
-    console.run_sequence('s1', ['A', 'B'], 'leisure', 2)
-    _arrive(console, driver, clock, 0)
-    old_job = jobs.pop(0)
-    assert console.stop() == {'stopping': False}
-    console.run_sequence('s1', ['B'], 'leisure', 2)
-    old_job()
-    assert len(driver.sent) == 2
-    assert console.status('s1')['sequence']['index'] == 0
-
-
-@pytest.mark.parametrize('failure', ['stop', 'lease', 'feedback', 'enable', 'controller'])
-def test_dwell_interruption_sends_no_next_motion(setup, failure):
-    console, driver, clock, jobs = _dwell_console(setup)
-    console.run_sequence('s1', ['A', 'B'], 'leisure', 2)
-    _arrive(console, driver, clock, 0)
-
-    def fail(seconds):
-        clock.now += seconds
-        if failure == 'stop':
-            console.stop()
-        elif failure == 'lease':
-            console.release('s1')
-        elif failure == 'feedback':
-            console.update(feedback_at=clock.now - 1)
-        elif failure == 'enable':
-            console.update(enable_state='IDLE')
-        else:
-            console.update(controller_active=False)
-
-    console._wait = fail
-    jobs.pop(0)()
-    assert len(driver.sent) == 1
-    assert console.status('s1')['sequence'] is None
-
-
-@pytest.mark.parametrize('value', [True, -2, '2', None, float('nan'), float('inf')])
-def test_invalid_dwell_rejected_before_motion(setup, value):
-    console, driver, _, _ = _dwell_console(setup)
-    with pytest.raises(ConsoleError, match='停留时间'):
-        console.run_sequence('s1', ['A'], 'leisure', value)
-    assert not driver.sent
-
-
-def test_dwell_blocks_manual_move_and_enable_change(setup):
-    console, driver, clock, jobs = _dwell_console(setup)
-    console.run_sequence('s1', ['A', 'B'], 'leisure', 2)
-    _arrive(console, driver, clock, 0)
-    with pytest.raises(ConsoleError, match='序列'):
-        console.goto_pose('s1', 'B', 'leisure')
-    with pytest.raises(ConsoleError, match='序列'):
-        console.begin_enable('s1')
-    console.stop()
-    jobs.pop(0)()
-    assert len(driver.sent) == 1
-
-
-def test_low_speed_sequence_advances_within_controller_point_budget(setup):
-    from copy import deepcopy
-    console, driver, clock, jobs = _dwell_console(setup)
-    cfg = deepcopy(CONFIG)
-    cfg['gears']['leisure'].update(velocity_deg_s=0.2, acceleration_deg_s2=0.4, jerk_deg_s3=1.6)
-    console.config = config_from_mapping(cfg)
-    original_send = driver.send
-
-    def bounded_send(joints, points, done, start, *, start_delay=0.0, takeover_deadline=None):
-        assert len(points) <= 32
-        return original_send(joints, points, done, start, start_delay=start_delay)
-
-    driver.send = bounded_send
-    console.run_sequence('s1', ['A', 'B', 'A'], 'leisure', 2)
-    for i in range(3):
-        assert len(driver.sent) == i + 1
-        _arrive(console, driver, clock, i)
-        jobs.pop(0)()
-    assert console.status('s1')['sequence'] is None
-    assert console.status('s1')['last_result'] == '序列完成（3 个位姿）'
-
-
-def test_received_speed_is_scoped_to_verified_sequence(setup):
-    console, driver, clock, jobs = _dwell_console(setup)
-    site = console.config
-    base = site.gear("leisure")
-    limits = replace(base.limits, velocity=math.radians(2.75))
-    gear = replace(base, name="exp_probe", limits=limits)
-    target = dict(zip(JOINTS, (0.0, 0.2)))
-    send = driver.send
-    events = []
-
-    def traced_send(*args, trace=None, **kwargs):
-        events.append(trace)
-        return send(*args, **kwargs)
-
-    driver.send = traced_send
-    observer = SimpleNamespace(
-        experiment_gears={gear.name: gear}, preflight=lambda: None, check_start=lambda actual: True,
-        step=lambda index: events.append(index), fixed_check=lambda actual: None,
-        for_submission=lambda: "verified", finish=lambda ok, message: events.append(ok),
-    )
-    console.run_sequence("s1", [], "", _workflow=observer, steps=[
-        {"name": "probe", "target": target, "gear": gear.name, "dwell_s": 0},
-    ])
-    step = console.status("s1")["sequence"]["steps"][0]
-    assert step["experiment_velocity_deg_s"] == pytest.approx(2.75)
-    expected = plan_move((0.5, 0.2), (0.0, 0.2), limits)
-    assert driver.sent[0][1][-1].time == pytest.approx(expected.duration)
-    _arrive(console, driver, clock, 0)
-    jobs.pop(0)()
-    assert events == [0, "verified", True]
-    assert console.config is site
-    for action in (lambda: console.goto_pose("s1", "B", gear.name),
-                   lambda: console.run_sequence("s1", ["B"], gear.name)):
-        with pytest.raises(ConsoleError) as exc:
-            action()
-        assert exc.value.code == "bad_gear"
-    assert len(driver.sent) == 1
-    console.run_sequence("s1", ["B"], "leisure")
-    assert "experiment_velocity_deg_s" not in console.status("s1")["sequence"]["steps"][0]
-    assert len(driver.sent) == 2 and events[-1] is None
-
-
-@pytest.mark.parametrize("case", ["shadow", "linear", "mismatch", "namespace"])
-def test_invalid_received_gear_rejects_all_steps_before_motion(setup, case):
-    console, driver, _, _ = _dwell_console(setup)
-    base = console.config.gear("leisure")
-    name = {"shadow": "leisure", "namespace": "probe"}.get(case, "exp_probe")
-    gear = replace(base, name="exp_other" if case == "mismatch" else name,
-                   prismatic_limits=base.limits if case == "linear" else None)
-    observer = SimpleNamespace(experiment_gears={name: gear})
-    target = dict(zip(JOINTS, (0.0, 0.2)))
-    with pytest.raises(ConsoleError) as exc:
-        console.run_sequence("s1", [], "", _workflow=observer, steps=[
-            {"name": "first", "target": target, "gear": "sport"},
-            {"name": "second", "target": target, "gear": name},
-        ])
-    assert exc.value.code == "bad_gear"
-    assert not driver.sent and console.status("s1")["sequence"] is None
-
-
-def test_sequence_uses_each_steps_speed_and_dwell_including_final(setup):
-    console, driver, clock, jobs = _dwell_console(setup)
-    steps = [{"name": "A", "gear": "leisure", "dwell_s": 0.3},
-             {"name": "B", "gear": "sport", "dwell_s": 1.7}]
-    console.run_sequence("s1", [], "", steps=steps)
-    assert console._execution.gear.name == "leisure"
-    steps[1]["gear"] = "leisure"  # Request mutation cannot change the running sequence.
-    _arrive(console, driver, clock, 0)
-    assert console.status("s1")["sequence"]["dwell_remaining_s"] == pytest.approx(0.3)
-    arrived = clock.now
-    jobs.pop(0)()
-    assert clock.now - arrived == pytest.approx(0.3)
-    assert console._execution.gear.name == "sport"
-    _arrive(console, driver, clock, 1)
-    assert console.status("s1")["sequence"]["dwell_remaining_s"] == pytest.approx(1.7)
-    arrived = clock.now
-    jobs.pop(0)()
-    assert clock.now - arrived == pytest.approx(1.7)
-    assert console.status("s1")["sequence"] is None
-    assert len(driver.sent) == 2
-
-
-@pytest.mark.parametrize("bad_step", [
-    {"name": "B", "gear": "missing", "dwell_s": 0},
-    {"name": "B", "gear": "sport", "dwell_s": -0.1},
-    {"name": "missing", "gear": "sport", "dwell_s": 0},
-    {"name": "B", "gear": "sport", "dwell_s": float("nan")},
-    {"name": "B", "gear": "sport", "dwell_s": True},
-    {"name": "B"}, None,
-])
-def test_invalid_later_step_rejects_entire_sequence_before_motion(setup, bad_step):
-    console, driver, _, _ = _dwell_console(setup)
-    with pytest.raises(ConsoleError):
-        console.run_sequence("s1", [], "", steps=[
-            {"name": "A", "gear": "leisure", "dwell_s": 0}, bad_step])
-    assert not driver.sent
-    assert console.status("s1")["sequence"] is None
 
 
 def test_mixed_joint_units_keep_metres_in_trajectory(setup):

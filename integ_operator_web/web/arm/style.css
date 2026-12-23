@@ -33,16 +33,10 @@ select option, select optgroup { background: #151722; color: var(--t1); }
 .pressure-status:empty { display: none; }
 .pressure-reading.unavailable .pressure-value { color: var(--t3); font-weight: 400; }
 .pressure-reading.unavailable .pressure-unit { display: none; }
-.control-mode-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 18px 0; }
-.control-mode-bar button[aria-pressed="true"] { color: var(--lime); border-color: var(--lime); }
-#control-mode-note { color: var(--t3); font-size: 12px; }
-.controller-mode { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex-basis: 100%; padding-top: 4px; }
+.controller-mode { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 14px 18px 0; }
+.controller-mode button[aria-pressed="true"] { color: var(--lime); border-color: var(--lime); }
 .controller-mode-note { color: var(--t3); font-size: 12px; }
-#cartesian-controls { width: 100%; height: 100%; min-height: 0; border: 0; border-radius: 14px; }
 [hidden] { display: none !important; }
-.cartesian-legend { display: none; color: var(--lav); }
-body[data-control-mode="cartesian"] .joint-legend { display: none; }
-body[data-control-mode="cartesian"] .cartesian-legend { display: inline; }
 
 /* layout */
 .arm-layout { flex: 1; min-height: 0; padding: 16px 18px 18px; display: grid; grid-template-columns: minmax(0, 1fr) 640px; gap: 16px; }
@@ -141,27 +135,6 @@ body[data-control-mode="cartesian"] .cartesian-legend { display: inline; }
 .progress i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #7c5cff, #c9bfff); opacity: .7; }
 .progress span { position: relative; padding-left: 10px; font-size: 12px; line-height: 24px; }
 
-/* poses and sequences */
-.poses { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
-.poses li { display: flex; gap: 8px; align-items: center; padding: 6px 8px 6px 12px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--hair); }
-.poses li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.poses li small { color: var(--t3); font-size: 11px; }
-#pose-form input { flex: 1; }
-.sequence { display: grid; gap: 10px; border-top: 1px solid var(--hair); padding-top: 14px; }
-.sequence label { color: var(--t3); font-size: 12px; white-space: nowrap; }
-#sequence-dwell { width: 80px; }
-#sequence-count { color: var(--t2); }
-.sequence-list { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 6px; }
-.sequence-list li { counter-increment: step; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border-radius: 12px;
-  background: rgba(255,255,255,.04); border: 1px solid var(--hair); font-size: 13px; }
-.sequence-list li::before { content: counter(step); min-width: 18px; color: var(--t3); font-size: 12px; text-align: center; }
-.sequence-list li.current { border-color: rgba(169,155,255,.6); box-shadow: 0 0 14px rgba(169,155,255,.25); }
-.sequence-list li.done { opacity: .5; }
-.sequence-list input { width: 64px; }
-.sequence-list select { max-width: 160px; }
-.sequence-name { flex: 1 1 120px; overflow-wrap: anywhere; }
-#test-sequence-preset { flex: 1; }
-
 /* confirmation dialog */
 dialog.glass { width: min(480px, 92vw); padding: 22px 24px; color: var(--t1); background: linear-gradient(180deg, rgba(30,32,44,.98), rgba(16,17,24,.98)); }
 dialog::backdrop { background: rgba(4,5,10,.6); }
@@ -209,43 +182,3 @@ details.card > :not(summary) { margin-top: 12px; }
   .side { padding-right: 0; }
   .vacuum-pressure { flex-wrap: wrap; gap: 8px; }
 }
-.sequence-library { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
-.sequence-library select { min-width: 160px; flex: 1; }
-.sequence-library input[type="text"] { min-width: 100px; flex: 1; }
-.sequence-library .hint { flex-basis: 100%; }
-.sequence-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
-
-/* Ordinary copies in the 18141 inbox. The rest of the arm page keeps its own layout. */
-#received-batches summary { cursor: pointer; }
-#received-batches .history-heading { cursor: pointer; color: var(--t2); }
-#received-batches .step-title { display: block; color: var(--accent,#a99bff); }
-#received-batches .axis-name { display: block; color: var(--t2); }
-#received-batches .selection-state { display: block; margin-top: 4px; font-size: 13px; color: var(--t2); }
-#received-batches .history-reason { display: block; margin: 4px 0 0 16px; color: var(--t2); }
-#received-batches .target-name { display: block; margin: 4px 0; color: var(--t2); }
-#received-batches .inbox-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-#received-batches .run-action { display: grid; }
-#received-batches .target-axes { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,96px),1fr)); gap: 6px; }
-#received-batches .refresh { font-size: 13px; }
-#received-batches .batch-hint { font-size: 13px; line-height: 1.55; margin: 8px 0; color: var(--t2); }
-#received-batches .sync-note { font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
-#received-batches .review { line-height: 1.55; font-size: 13px; }
-#received-batches .zero-values { line-height: 1.6; }
-#received-batches .batch-history { margin-top: 12px; font-size: 13px; line-height: 1.55; }
-#received-batches .selection-note { margin: 10px 0; line-height: 1.55; overflow-wrap: anywhere; }
-#received-batches .batch-zero { margin: 8px 0; font-size: 13px; overflow-wrap: anywhere; }
-#received-batches .preview-result { max-height: 225px; overflow: auto; }
-#received-batches .batch-details { max-width: 100%; overflow: auto; margin: 10px 0; }
-#received-batches { min-width: 0; max-width: 100%; padding: 14px; border: 1px solid #91a6bc66; border-radius: 12px; background: #91a6bc08; contain: inline-size; }
-#received-batches .common-target { overflow-wrap: anywhere; line-height: 1.6; }
-#received-batches .review-scroll { overflow: auto; max-height: min(285px,32vh); scrollbar-width: thin; }
-#received-batches .history-scroll { overflow: auto; max-height: min(300px,35vh); margin-top: 8px; scrollbar-width: thin; }
-#received-batches .past-steps { padding-left: 24px; }
-#received-batches .target-cell { padding: 10px 0; border-top: 1px solid #91a6bc55; overflow-wrap: anywhere; }
-#received-batches .axis { padding: 4px; background: #91a6bc12; border-radius: 4px; }
-#received-batches .history-entry { padding: 9px 0; border-top: 1px solid #91a6bc44; overflow-wrap: anywhere; }
-#received-batches .step-cell { text-align: left; padding: 5px 3px; border-bottom: 1px solid #91a6bc55; }
-#received-batches .step-table { width: 100%; font-size: 13px; overflow-wrap: anywhere; }
-#received-batches .load-batch { width: 100%; height: auto; min-height: 40px; white-space: normal; }
-#received-batches .batch-choice { width: 100%; min-width: 0; }
-#received-batches .review-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }

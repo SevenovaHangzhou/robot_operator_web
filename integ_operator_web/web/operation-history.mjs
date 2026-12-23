@@ -1,11 +1,11 @@
 const phases = {requested: '已请求', accepted: '已接受', succeeded: '已完成', failed: '失败',
   unknown: '结果待确认', cancel_requested: '停止确认中', cancelled: '已取消'};
 const actions = {acquire: '获取控制权', release: '释放控制权', execute: '关节目标', stop: '停止',
-  goto_pose: '到达位姿', run_sequence: '执行序列', set_control_mode: '控制器选择',
-  enable: '切换使能', reset_fault: '故障复位', save_pose: '保存位姿', delete_pose: '删除位姿',
+  set_control_mode: '控制器选择',
+  enable: '切换使能', reset_fault: '故障复位',
   vacuum: '真空输出', head_move: '头部目标', head_hold: '头部保持', head_enable: '作用域使能',
-  head_acquire: '获取头部控制权', head_release: '释放头部控制权', preview_sequence: '序列预览',
-  review_pose: '核对位姿模型', login: '登录', logout: '退出登录'};
+  head_acquire: '获取头部控制权', head_release: '释放头部控制权',
+  login: '登录', logout: '退出登录'};
 
 export function operationHistory(root) {
   const details = document.createElement('details');

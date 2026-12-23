@@ -45,7 +45,7 @@ class ArmModel:
     browser_urdf: str
     arm_links: tuple[str, ...] = ()  # links moved by the controlled joints (target preview)
     source_sha256: str = ''
-    source_xml: str = ''  # Exact live URDF, including collision geometry for Cartesian planning.
+    source_xml: str = ''  # Exact live URDF, including collision geometry for the joint target check.
 
 
 def load_arm_model(

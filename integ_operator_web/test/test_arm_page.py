@@ -196,6 +196,44 @@ def test_everything_requires_login_and_same_origin(setup):
     run(app, scenario)
 
 
+def test_removed_endpoints_and_commands_cannot_submit_motion(setup, tmp_path, monkeypatch):
+    # Upgrading a site with the old optional receiver must not attach routes or read poses.
+    monkeypatch.setenv('ROBOT_EXPERIMENT_RECEIVER_CONFIG', str(tmp_path / 'receiver.json'))
+    monkeypatch.setenv('HOME', str(tmp_path))
+    poses = tmp_path / '.local/state/rt-control/arm_console_poses.json'
+    poses.parent.mkdir(parents=True)
+    poses.write_text('legacy data')
+    console, driver, _ = setup
+    console.release('s1')
+    app, _ = build(console)
+    app.router.add_static('/static/', WEB.parent)
+
+    async def scenario(client):
+        assert await login(client) == 200
+        ws, status = await connect(client)
+        assert (await command(ws, 'acquire'))['ok']
+        info = await (await client.get('/api/arm/info')).json()
+        for payload in (info, status):
+            assert not {'poses', 'pose_identity', 'sequence', 'cartesian', 'jog'} & payload.keys()
+        for path in ('/jog', '/arm/cartesian', '/ws/jog', '/api/jog/config', '/api/jog/model',
+                     '/api/jog/exits', '/api/arm/experiment-packages', '/static/jog/index.html',
+                     '/static/arm/sequence-presets.json'):
+            assert (await client.get(path)).status == 404, path
+        assert (await client.post('/api/jog/reach')).status == 404
+        for kind in ('save_pose', 'delete_pose', 'review_pose', 'goto_pose', 'preview_sequence',
+                     'run_sequence', 'run_experiment_package', 'begin_motion', 'window', 'move_pose'):
+            assert (await client.post('/api/' + kind)).status == 404
+            reply = await command(ws, kind, name='old', **TARGET)
+            assert not reply['ok'] and reply['error'] == 'not_found', kind
+        assert not driver.sent and not driver.cancelled
+        assert (await command(ws, 'preview', **TARGET))['ok']
+        assert (await command(ws, 'execute', **TARGET))['ok'] and len(driver.sent) == 1
+        assert (await command(ws, 'stop'))['ok']
+
+    run(app, scenario)
+    assert poses.read_text() == 'legacy data'
+
+
 def test_status_stream_lease_and_execute(setup):
     console, driver, _ = setup
     app, _ = build(console)
@@ -261,22 +299,6 @@ def test_another_login_holding_a_page_blocks_the_arm_lease(setup):
         assert reply["error"] == "lease_busy" and console.lease_holder is None
         chassis["holder"] = None
         assert (await command(ws, "acquire"))["ok"]
-
-    run(app, scenario)
-
-
-def test_run_sequence_reports_console_checks(setup):
-    console, driver, _ = setup
-    console.release("s1")
-    app, _ = build(console)
-
-    async def scenario(client):
-        await login(client)
-        ws, _ = await connect(client)
-        await command(ws, "acquire")
-        reply = await command(ws, "run_sequence", names=["没有"], gear="leisure")
-        assert not reply["ok"] and "第 1 个" in reply["message"]
-        assert not driver.sent
 
     run(app, scenario)
 
@@ -354,57 +376,6 @@ def test_fault_reset_is_unavailable_without_a_backend(setup):
         ws, _ = await connect(client)
         await command(ws, "acquire")
         assert (await command(ws, "reset_fault"))["error"] == "reset_unavailable"
-
-    run(app, scenario)
-
-
-@pytest.mark.parametrize("dwell", [2, 8])
-def test_sequence_dwell_and_selector(setup, dwell):
-    console, driver, _ = setup
-    console.save_pose("s1", "here", overwrite=False)
-    console.release("s1")
-    jobs = []
-    console._spawn = jobs.append
-    app, _ = build(console)
-
-    async def scenario(client):
-        await login(client)
-        ws, _ = await connect(client)
-        await command(ws, "acquire")
-        assert (await command(ws, "run_sequence", names=["here"], gear="leisure", dwell_s=dwell))[
-            "ok"
-        ]
-        assert console._sequence["dwell_s"] == dwell and console._sequence["wait_until"] is not None
-        assert not driver.sent  # already there; it must hold without submitting a move
-        assert (await command(ws, "stop"))["ok"]
-        jobs.pop()()
-        reply = await command(ws, "run_sequence", names=["here"], gear="leisure", dwell_s="2")
-        assert reply["error"] == "bad_dwell" and not driver.sent
-
-    run(app, scenario)
-
-
-def test_per_step_sequence(setup):
-    console, driver, _ = setup
-    console.save_pose("s1", "here", overwrite=False)
-    console.release("s1")
-    jobs = []
-    console._spawn = jobs.append
-    app, _ = build(console)
-    steps = [
-        {"name": "here", "gear": "leisure", "dwell_s": 0.4},
-        {"name": "here", "gear": "sport", "dwell_s": 1.2},
-    ]
-
-    async def scenario(client):
-        await login(client)
-        ws, _ = await connect(client)
-        await command(ws, "acquire")
-        assert (await command(ws, "run_sequence", steps=steps))["total"] == 2
-        status = await next_of(ws, "status")
-        assert status["sequence"]["steps"] == steps and not driver.sent
-        assert (await command(ws, "stop"))["ok"]
-        jobs.pop()()
 
     run(app, scenario)
 
