@@ -7,6 +7,7 @@ from qpsolvers import solve_qp
 
 from .errors import JogError
 from .rolling_stream import Knot, validate_window
+from .rolling_capacity import point_capacity
 
 
 # Planning reserve inside the artifact envelope; hardware limits are unchanged.
@@ -32,6 +33,8 @@ class RealRollingSource:
         if side not in model.chains:
             raise JogError('bad_arm', '所选机械臂未配置')
         self.model, self.side, self.response = model, side, response_s
+        # Capacity and timing are read from the same live Rolling artifact as the model.
+        self.parameters = model.parameters
         self.axis_count = len(model.names)
         self.speed_limits = model.bounds[2] * PLANNING_SCALE
         self.acceleration_limits = model.bounds[3] * PLANNING_SCALE
@@ -155,7 +158,7 @@ class RealRollingSource:
             start = knots[-1]
             duration = max(2 * dt, float(np.max(4 * np.abs(start.v) / limits)) + 2 * dt)
             count = 2 * math.ceil(duration / dt / 2)
-            if count + len(knots) - 1 > 256:
+            if count + len(knots) - 1 > point_capacity(self.parameters):
                 raise JogError('rolling_stop', '连续减速尾段超过客户端容量')
             duration = count * dt
             middle = -2 * start.v / duration

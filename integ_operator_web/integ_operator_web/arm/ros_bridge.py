@@ -25,7 +25,6 @@ from std_srvs.srv import Trigger
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from ..battery_keys import BatteryKeys
-from .pump_starts import PumpStarts
 from ..enable_services import EnableServices
 from .console import ArmConsole, ConsoleError
 from .model import ModelError, load_arm_model
@@ -37,9 +36,32 @@ from .rolling_hold import RollingHold
 from .rolling_rejection import RollingRejections
 
 CAPABILITY = "arm_joint_trajectory"
-ROLLING_PARAMETERS = ["joints", "joint_position_lower", "joint_position_upper", "joint_velocity_limits",
-                      "joint_acceleration_limits", "position_margin",
-                      "buffer_capacity", "max_horizon_ms", "update_timeout_ms", "replace_lead_ms"]
+ROLLING_PARAMETER_TYPES = {
+    "joints": 9,
+    "joint_position_lower": 8,
+    "joint_position_upper": 8,
+    "joint_velocity_limits": 8,
+    "joint_acceleration_limits": 8,
+    "joint_stop_deceleration_positive_limits": 8,
+    "joint_stop_deceleration_negative_limits": 8,
+    "position_margin": 3,
+    "buffer_capacity": 2,
+    "max_horizon_ms": 2,
+    "update_timeout_ms": 2,
+    "replace_lead_ms": 2,
+    "state_publish_period_ms": 2,
+    "nominal_controller_period_ms": 2,
+    "maximum_controller_period_ms": 2,
+    "one_cycle_detection_guard_ms": 2,
+    "stop_time_growth_guard_ms": 2,
+    "non_rt_to_rt_visibility_guard_ms": 2,
+    "period_quantization_guard_ms": 2,
+    "feedback_age_limit_ms": 3,
+    "takeover_tolerances": 8,
+    "splice_position_tolerances": 8,
+    "splice_velocity_tolerances": 8,
+}
+ROLLING_PARAMETERS = list(ROLLING_PARAMETER_TYPES)
 ENABLE_DIAGNOSTIC = "/robot/rt_control/enable_manager"
 
 
@@ -92,7 +114,6 @@ class RosBridge(Node):
         self.set_enabled = services.set_enabled
         self.reset_fault = services.reset_fault
         self.battery_keys = BatteryKeys(self, self._group, ConsoleError)
-        self.pumps = PumpStarts(self, self._group)
         self._controllers = self.create_client(
             ListControllers, "/controller_manager/list_controllers", callback_group=self._group
         )
@@ -241,10 +262,20 @@ class RosBridge(Node):
 
     def _received_rolling_parameters(self, response):
         fields = {2: "integer_value", 3: "double_value", 8: "double_array_value", 9: "string_array_value"}
-        if len(response.values) == len(ROLLING_PARAMETERS) and all(v.type in fields for v in response.values):
-            self.rolling_parameters = {n: list(getattr(v, fields[v.type])) if v.type in (8, 9)
-                                       else getattr(v, fields[v.type]) for n, v in zip(ROLLING_PARAMETERS, response.values)}
-            self.rolling_parameters_at = time.monotonic()
+        valid = (len(response.values) == len(ROLLING_PARAMETERS) and all(
+            v.type == ROLLING_PARAMETER_TYPES[n]
+            for n, v in zip(ROLLING_PARAMETERS, response.values)))
+        if not valid:
+            # Do not keep using a prior controller's limits after a mode or deployment change.
+            self.rolling_parameters = None
+            self.rolling_parameters_at = -float("inf")
+            return
+        self.rolling_parameters = {
+            n: list(getattr(v, fields[v.type])) if v.type in (8, 9)
+            else getattr(v, fields[v.type])
+            for n, v in zip(ROLLING_PARAMETERS, response.values)
+        }
+        self.rolling_parameters_at = time.monotonic()
 
     def _received_joints(self, response) -> None:
         joints = list(response.values[0].string_array_value) if response.values else []

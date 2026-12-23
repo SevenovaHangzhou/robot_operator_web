@@ -23,7 +23,7 @@ def validate_window(knots, lower, upper, speed, acceleration, jerk, *, joint_nam
         raise JogError('rolling_interpolation', 'Rolling 时间点无效')
     q, v = np.array([k.q for k in knots]), np.array([k.v for k in knots])
     axes_count = q.shape[1] if q.ndim == 2 else 0
-    if axes_count not in (7, 14) or v.shape != q.shape or not np.isfinite([q, v]).all():
+    if axes_count not in (7, 14, 15) or v.shape != q.shape or not np.isfinite([q, v]).all():
         raise JogError('rolling_interpolation', 'Rolling 受控关节轨迹数据无效')
     if joint_names is not None and len(joint_names) != axes_count:
         raise JogError('rolling_interpolation', 'Rolling 关节名称与轨迹轴数不一致')
@@ -47,7 +47,6 @@ def validate_window(knots, lower, upper, speed, acceleration, jerk, *, joint_nam
                 axis = int(axes[0])
                 violation(code, quantity, axis, i, knots, values[axis],
                           limits[axis] + tolerance if quantity == 'seam_acceleration' else limits[axis], joint_names)
-        minimum, maximum, positive, negative = (np.zeros(axes_count) for _ in range(4))
         for axis in range(axes_count):
             positions = [c0[axis], q[i + 1, axis]]
             velocities = [c1[axis], v[i + 1, axis]]
@@ -68,16 +67,5 @@ def validate_window(knots, lower, upper, speed, acceleration, jerk, *, joint_nam
                     ('speed', max(map(abs, velocities)), speed[axis], max(map(abs, velocities)) > speed[axis] + 1e-8)):
                 if exceeded:
                     violation('rolling_dynamics', quantity, axis, i, knots, value, limit, joint_names)
-            minimum[axis], maximum[axis] = min(positions), max(positions)
-            positive[axis], negative[axis] = max(0., max(velocities)), max(0., -min(velocities))
-        stop_time = float(np.max(np.maximum(positive, negative) / acceleration))
-        for quantity, values, limits, exceeded in (
-                ('stopping_lower', minimum - .5 * negative * stop_time, lower,
-                 minimum - .5 * negative * stop_time < lower - 1e-10),
-                ('stopping_upper', maximum + .5 * positive * stop_time, upper,
-                 maximum + .5 * positive * stop_time > upper + 1e-10)):
-            axes = np.flatnonzero(exceeded)
-            if len(axes):
-                axis = int(axes[0])
-                violation('rolling_stopping_envelope', quantity, axis, i, knots, values[axis], limits[axis], joint_names)
+    # Local jerk-limited braking and STOP_POSITION_GUARD are owned by RT-Control.
     return curve

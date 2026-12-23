@@ -75,29 +75,50 @@ def test_auxiliary_support_does_not_relax_arm_mapping(lift_robot, change):
     assert exc.value.code == 'real_axes'
 
 
-def test_rolling_hold_queries_14_axes_but_authority_keeps_all_15(setup, lift_robot):
-    console, port, output, access, _ = ready(setup)
+def test_old_14_axis_rolling_is_rejected_before_hold_query(setup, lift_robot):
+    console, port, output, _, _ = ready(setup)
     xml, parameters, positions = lift_robot
     names = parameters['joints'] + ['mount']
     console.model = load_arm_model(xml, names)
     console.update(positions=positions)
     output.bridge.rolling_parameters = parameters
-    seen = []
-    def query(names):
-        seen.append(tuple(names))
-        return dict.fromkeys(names, 0.)
-    output.bridge.rolling_hold.query = query
+    queried = []
+    output.bridge.rolling_hold.query = lambda queried_names: queried.append(tuple(queried_names))
     identity = {'model_sha256': console.model.source_sha256, 'joint_names': names}
-    begin = output.begin('jog', identity)
-    assert seen == [tuple(parameters['joints'])]
-    assert 'mount' not in begin['hold_reference']['positions']
-    assert begin['positions']['mount'] == .2
-    output.publish('jog', {'window': window(14)})
-    assert len(port.sent) == 1 and len(port.sent[0]['points'][0]['positions']) == 14
-    with pytest.raises(ConsoleError):
-        console.acquire('arm')
-    access.disconnect('jog')
-    assert console.authority.poll()['phase'] == 'stopping'
+    with pytest.raises(ConsoleError) as exc:
+        output.begin('jog', identity)
+    assert exc.value.code == 'jog_wire_mismatch'
+    assert not queried and not port.sent and not console._jog_busy
+
+
+def test_latest_rolling_window_includes_the_lift_as_axis_fifteen(setup, lift_robot):
+    console, port, output, _, _ = ready(setup)
+    xml, parameters, positions = lift_robot
+    names = parameters['joints'] + ['mount']
+    p = deepcopy(parameters)
+    p['joints'] = names
+    p['joint_position_lower'] += [-1.0]
+    p['joint_position_upper'] += [1.0]
+    p['joint_velocity_limits'] += [.1]
+    p['joint_acceleration_limits'] += [1.0]
+    p['joint_stop_deceleration_positive_limits'] += [1.0]
+    p['joint_stop_deceleration_negative_limits'] += [1.0]
+    runtime = Runtime(xml, names, p, SETTINGS, lambda _: None)
+    try:
+        assert runtime.keyboard.model.axis_count == 15
+    finally:
+        runtime.close()
+    console.model = load_arm_model(xml, names)
+    console.update(positions=positions)
+    output.bridge.rolling_parameters = p
+    port.AXIS_COUNT = 15
+    seen = []
+    output.bridge.rolling_hold.query = lambda queried: seen.append(tuple(queried)) or dict.fromkeys(queried, 0.)
+    identity = {'model_sha256': console.model.source_sha256, 'joint_names': names}
+    output.begin('jog', identity)
+    assert seen == [tuple(names)]
+    output.publish('jog', {'window': window(15)})
+    assert len(port.sent) == 1 and len(port.sent[0]['points'][0]['positions']) == 15
 
 
 def test_lift_feedback_blocks_takeover_when_missing(lift_robot):

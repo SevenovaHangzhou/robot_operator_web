@@ -4,7 +4,6 @@ from .errors import JogError
 LABELS = {'position_lower': ('位置下限', 'rad'), 'position_upper': ('位置上限', 'rad'),
           'velocity_positive': ('正向速度', 'rad/s'), 'velocity_negative': ('反向速度', 'rad/s'),
           'acceleration_positive': ('正向加速度', 'rad/s²'), 'acceleration_negative': ('反向加速度', 'rad/s²'),
-          'stopping_lower': ('制动位置下界', 'rad'), 'stopping_upper': ('制动位置上界', 'rad'),
           'acceleration': ('加速度绝对值', 'rad/s²'), 'jerk': ('加加速度绝对值', 'rad/s³'),
           'speed': ('速度绝对值', 'rad/s'), 'seam_acceleration': ('接缝加速度差', 'rad/s²')}
 
@@ -13,7 +12,11 @@ ADMISSION_REASONS = {'snapshot_busy': '实时状态快照在读取期限内持�
     'state_not_running': '控制器已进入停车或非运行状态', 'epoch_changed': '控制会话已改变',
     'invalid_desired': '控制指令快照无效', 'time_overflow': '制动前瞻时间无效',
     'snapshot_publish_failed': '未来轨迹交接失败', 'feedback_stale': '硬件反馈已过期',
-    'takeover_mismatch': '实测位置与保持指令不一致', 'sequence_overflow': '会话序号不可再用'}
+    'takeover_mismatch': '实测位置与保持指令不一致', 'sequence_overflow': '会话序号不可再用',
+    'snapshot_stale': '实时状态快照已过期', 'hold_not_published': '控制器保持指令快照尚未发布',
+    'point_view_allocation': '轨迹视图分配失败', 'queued_worker_failed': '轨迹队列工作线程失败',
+    'queued_input_overflow': '待处理轨迹输入总点数超过队列预算',
+    'queued_epoch_changed': '轨迹队列准备期间控制会话已改变'}
 
 
 def describe(detail):
