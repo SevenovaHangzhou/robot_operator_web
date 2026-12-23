@@ -62,6 +62,25 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends python3-vcstool python3-pip
           vcs import src < src/robot_operator_web/deps.repos
+      - name: Read the paired driver revision
+        id: driver
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re, yaml
+          with open('src/robot_operator_web/compat.yaml') as stream:
+              revision = yaml.safe_load(stream)['robot_driver']['revision']
+          if not re.fullmatch(r'[0-9a-f]{40}', revision):
+              raise ValueError('Expected a full robot_driver SHA')
+          print(f'revision={revision}')
+          PY
+      - name: Import only the RT-Control internal interface package
+        uses: actions/checkout@v5
+        with:
+          repository: SevenovaHangzhou/robot_driver
+          ref: ${{ steps.driver.outputs.revision }}
+          persist-credentials: false
+          path: src/robot_driver
+          sparse-checkout: src/interfaces/rt_control_interfaces
       - name: Install dependencies
         run: |
           rosdep update --rosdistro humble

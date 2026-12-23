@@ -15,7 +15,7 @@ def test_binding_uses_public_sender_for_epoch_sequence_ack_and_final():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     import rclpy
-    from robot_motion_interfaces.msg import RollingJointTargetBatch
+    from robot_motion_interfaces.msg import RollingJointPoint, RollingJointTargetBatch
     from robot_rt_control_interfaces.msg import RollingJointControlState
     import robot_interfaces_qos
 
@@ -46,14 +46,17 @@ def test_binding_uses_public_sender_for_epoch_sequence_ack_and_final():
     thread = threading.Thread(target=executor.spin)
     thread.start()
     sender = module.Sender(200)
+    axes = len(RollingJointPoint().positions)
+    assert axes in (14, 15)
+    positions = [0.0] * (axes - 1) + [0.23]
     window = {
         "replace_from": {"sec": 10, "nanosec": 20},
         "final": False,
         "points": [
             {
                 "time_from_start": {"sec": 0, "nanosec": t},
-                "positions": [0.0] * 14,
-                "velocities": [0.0] * 14,
+                "positions": positions,
+                "velocities": [0.0] * axes,
             }
             for t in (0, 100_000_000)
         ],
@@ -72,7 +75,8 @@ def test_binding_uses_public_sender_for_epoch_sequence_ack_and_final():
         until(lambda: sender.status()["phase"] == int(module.Phase.STREAMING))
         assert received[0].epoch == 17 and received[0].sequence > 0
         assert received[0].replace_from.sec == 10 and received[0].replace_from.nanosec == 20
-        assert list(received[0].points[0].positions) == [0.0] * 14
+        assert list(received[0].points[0].positions) == positions
+        assert list(received[0].points[0].velocities) == [0.0] * axes
         window["final"] = True
         assert sender.send(window) == int(module.SendResult.SENT)
         until(lambda: len(received) == 2)

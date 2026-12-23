@@ -37,10 +37,10 @@ RT-Control 操作网页：一个进程、一个端口，页面有状态（首页
 ## 使用的接口
 
 公共接口（`robot_interfaces` 的 `contract/endpoints.yaml`）：
-`/rt/enable`、`/rt/disable`、`/rt/reset_fault`、`/rt/capabilities`、`/rt/readiness`、`/diagnostics`、
+`/rt/capabilities`、`/rt/readiness`、`/diagnostics`、
 `/joint_states`、`/rt/base/odom`、`/rt/battery/{left,right}/state`、`/rt/ultrasonic/channel1..8/range`、
 `/rt/arms/set_control_mode`、`/rt/arms/rolling/state`、`/rt/arms/follow_joint_trajectory`、
-网页只有在显式传入 `--vacuum-ros` 时才显示调速入口，旧脚本模式不启用。
+在 `--vacuum-ros` 模式下，网页每 500 ms 读取同一份真空状态。设定与寄存器回读分开显示，过期或无效时回读显示 `—`。驱动的寄存器回读不能替代端子电压或转速实测。启动单泵不会改写调速电压。
 
 左泵调用 `/rt/vacuum/left_pump/set_speed`，右泵调用 `/rt/vacuum/right_pump/set_speed`，电压范围为 0–5 V。驱动负责将电压换算为模拟量寄存器并回读确认。调速请求复用操作台控制权，网页只提交用户输入，不包含自动降速或恢复策略。
 
@@ -53,6 +53,7 @@ RT-Control 内部接口（不进公共仓库；行为以 `compat.yaml` 固定的
 
 | 接口 | 用途 |
 | --- | --- |
+| `/rt/enable`、`/rt/disable`、`/rt/reset_fault`（`rt_control_interfaces/srv/RtEnable`） | 底盘、机械臂与头部共用；仅显式操作触发。旧公共类型不能与新服务匹配，服务端与操作台须同窗切换或回退。 |
 | `/controller_manager/list_controllers`、`/controller_manager/list_hardware_components` | 控制器与硬件组件状态 |
 | `/controller_manager/get_parameters`、各控制器 `get_parameters` | 运行中的模型（`robot_description`）、关节列表、限位 |
 | `/enable_manager/get_parameters`（`motion_groups`、`<组>.motion_joints`）、`/<enable_manager>/<组>/confirm_standstill` | 机械臂所在运动组的关节、停稳确认 |
@@ -60,6 +61,9 @@ RT-Control 内部接口（不进公共仓库；行为以 `compat.yaml` 固定的
 | 诊断条目 `/robot/rt_control/enable_manager` | 使能状态与阶段 |
 | `/plc/io_state`（`rt_control_interfaces/PlcIoState`） | `--vacuum-ros` 模式下仅订阅泵阀、压力、有效位和原始错误。类型由配套 robot_driver 安装提供，控制仍经 `/rt/vacuum/{pump,left_valve,right_valve}/set_enabled`。 |
 | `/plc_io_modbus/battery/{left,right}/{power_off,replaced}`（`std_srvs/Trigger`）、`/plc_io_modbus/battery/power_off_state`（JSON 字符串，transient_local） | 电池 Key 断开与已更换确认；守卫由 PLC 节点执行（ELECTRI-273） |
+| `/plc_io_modbus/pump/{left,right}/start`（`std_srvs/Trigger`）、`/plc_io_modbus/pump/state`（`std_msgs/UInt8`） | 只启动指定侧，PLC 核对另一侧保持不变。位 0 左、位 1 右、255 无效；没有可信状态时禁止单侧启动（ELECTRI-286）。 |
+
+本版使用根目录的配套锁和 15 轴 Rolling 接口。`deploy/advantech-vacuum/` 是迁移前双泵验证版本的历史锁，只可与当时版本的 Web 配套回退，不提供本版所需的域内 `RtEnable`。调速周期回读还需核实驱动包含双泵 AO 周期采集功能。
 
 ## Yomk 控制台
 
@@ -71,6 +75,11 @@ RT-Control 内部接口（不进公共仓库；行为以 `compat.yaml` 固定的
 mkdir -p ~/ws/src && cd ~/ws/src
 git clone https://github.com/SevenovaHangzhou/robot_operator_web.git
 vcs import < robot_operator_web/deps.repos
+# 独立构建时只引入配套驱动的内部 IDL；已加载同版本驱动安装的工作区无需重复引入。
+revision=$(python3 -c 'import yaml; print(yaml.safe_load(open("robot_operator_web/compat.yaml"))["robot_driver"]["revision"])')
+git clone --filter=blob:none --no-checkout https://github.com/SevenovaHangzhou/robot_driver.git
+git -C robot_driver sparse-checkout set src/interfaces/rt_control_interfaces
+git -C robot_driver checkout --detach "$revision"
 cd ~/ws && source /opt/ros/humble/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
 colcon build --packages-up-to integ_operator_web
@@ -99,6 +108,12 @@ systemctl --user daemon-reload && systemctl --user enable --now robot-operator-w
 升级：对新提交运行 `deploy/install.sh`，再 `systemctl --user restart robot-operator-web`；回滚同理指向旧提交。
 `deploy/start.sh` 只读取环境文件中的值；`OPERATOR_WEB_VIEW_MODEL` 填该机型的模型文件（与 `robot_driver`
 机型 manifest 的 `xacro_file` 一致）。页面功能与启动参数见 [integ_operator_web/README.md](integ_operator_web/README.md)。
+
+## 关节目标碰撞提示
+
+调整关节目标后，模型上方提示碰撞连杆或间距不足。“发送到目标”会独立复核。检查使用运行 URDF 的碰撞几何和机器的 `--jog-config` 中的机械臂及碰撞策略，依赖 `requirements-jog.txt`，无需开启 Rolling 运动。检查目标姿态下配置臂的自碰、双臂互碰及手臂与机身的碰撞，包含模型中的末端碰撞体。机身检查限于通过固定或受控关节与基座相连的碰撞体，沿用同一焊接体和直接相邻焊接体的排除规则。网格按凸包计算。运动沿途、独立活动的头部和车轮、外部障碍及未建模物体不在检查范围内。
+
+检测到接触或重叠时，确认框提示“目标姿态会碰撞，是否确认继续运行？”。间距为正但低于配置余量时单独提示。取消或按 Esc 均不发送。确认时重新核对目标、档位、模型和碰撞结果，仍执行原控制权、使能、反馈与限位检查。未配置策略时明确提示未经检查，已配置但检查失败时拒绝本次发送。启用策略时，关节页 WebSocket 的 `execute` 必须携带 `preview`（`check_collision: true`）返回的 `target_review_id`。升级后请刷新旧页面。位姿、序列与末端运动入口保持原流程。
 
 ## 可选：末端控制子页面
 

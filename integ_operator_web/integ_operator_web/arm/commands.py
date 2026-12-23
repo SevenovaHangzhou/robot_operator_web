@@ -38,6 +38,8 @@ class ArmCommands:
             status = console.status(connection)
             if status["lease"] != "you":
                 raise ConsoleError("lease_required", "请先获取控制权")
+            if status['moving'] or status['sequence'] or status['enable']['busy']:
+                raise ConsoleError('busy', '请等待当前运动、序列或使能操作结束')
             return self._vacuum.set_speed(body["pump"], body["voltage"])
         if kind == "battery_key":
             # ELECTRI-270: power-off for a pack swap is allowed while enabled; the PLC node guards it.
@@ -62,12 +64,19 @@ class ArmCommands:
                 raise ConsoleError("mode_unavailable", "未提供控制模式切换服务")
             return console.modes.switch_manual(connection, body["mode"])
         elif kind == "preview":
+            if self.entry == "arm" and body.get("check_collision") is True:
+                return console.preview_target(body["target"], body["gear"])
             return console.preview(body["target"], body["gear"])
         elif kind == "preview_sequence":
             return console.preview_sequence(body["steps"])
         elif kind == "review_pose":
             return console.review_pose(connection, body['name'])
         elif kind == "execute":
+            if self.entry == "arm" and console.target_collision.configured and not body.get("target_review_id"):
+                raise ConsoleError("target_review_required", "未收到碰撞检查结果，请刷新关节目标页后重新预览")
+            if self.entry == "arm" and "target_review_id" in body:
+                return console.execute(connection, body["target"], body["gear"],
+                                       target_review_id=body["target_review_id"])
             return console.execute(connection, body["target"], body["gear"])
         elif kind == "stop":
             return console.stop()

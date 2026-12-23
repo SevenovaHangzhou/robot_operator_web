@@ -1,4 +1,4 @@
-"""Blocking calls to the public enable and fault-reset services, shared by the arm and head pages.
+"""Blocking calls to RT-Control's internal enable and fault-reset services, shared by the arm and head pages.
 
 Callers run them from a worker thread (never the ROS executor or the aiohttp loop).
 """

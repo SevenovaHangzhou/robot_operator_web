@@ -1,89 +1,87 @@
-// Manual pump speed controls. The server owns the Modbus write and lease checks.
+// VacuumControls owns the shared read-only poll. Only an explicit Apply sends a command.
 export class VacuumSpeedControls {
   constructor(root, send) {
-    this.root = root;
     this.send = send;
     this.panel = root.querySelector('#vacuum-speed-controls');
-    this.inputs = Object.fromEntries([...root.querySelectorAll('[data-speed]')]
-      .map(input => [input.dataset.speed, input]));
-    this.values = Object.fromEntries([...root.querySelectorAll('[data-speed-value]')]
-      .map(output => [output.dataset.speedValue, output]));
-    this.buttons = [...root.querySelectorAll('[data-speed-apply]')];
-    this.pending = new Set();
-    this.started = false;
     this.allowed = false;
-    for (const input of Object.values(this.inputs)) {
-      input.addEventListener('input', () => this.renderInput(input.dataset.speed));
-    }
-    for (const button of this.buttons) {
-      button.addEventListener('click', () => this.apply(button.dataset.speedApply));
-    }
-    this.render();
-  }
-
-  start() {
-    if (this.started) return;
-    this.started = true;
-    void this.poll();
-    this.timer = setInterval(() => this.poll(), 1000);
-  }
-
-  async poll() {
-    try {
-      const response = await fetch('/api/arm/vacuum');
-      if (!response.ok) return;
-      const document = await response.json();
-      this.update(document);
-    } catch (_) {
-      // The main vacuum status keeps the visible error state.
-    }
-  }
-  setAccess(status) {
-    this.allowed = status?.lease === 'you';
-    this.render();
-  }
-
-  update(document) {
-    const speeds = document?.speeds || {};
-    this.panel.hidden = !document?.configured;
-    for (const pump of Object.keys(this.inputs)) {
-      const speed = speeds[pump];
-      if (speed?.valid && !this.pending.has(pump)) this.inputs[pump].value = speed.voltage;
+    this.pending = null;
+    this.rows = {};
+    for (const input of root.querySelectorAll('[data-speed]')) {
+      const pump = input.dataset.speed;
+      const row = this.rows[pump] = {
+        input, edited: false, valid: false,
+        value: root.querySelector(`[data-speed-value="${pump}"]`),
+        confirmed: root.querySelector(`[data-confirmed="${pump}"]`),
+        button: root.querySelector(`[data-speed-apply="${pump}"]`),
+        result: root.querySelector(`[data-result="${pump}"]`),
+      };
+      input.addEventListener('input', () => {
+        row.edited = true;
+        this.renderInput(pump);
+      });
+      row.button.addEventListener('click', () => this.apply(pump));
       this.renderInput(pump);
     }
     this.render();
   }
 
+  setAccess(status) {
+    this.allowed = status?.lease === 'you' && !status.moving && !status.sequence && !status.enable?.busy;
+    if (status?.lease !== 'you') {
+      for (const row of Object.values(this.rows)) row.edited = false;
+    }
+    this.render();
+  }
+
+  update(state, busy = false) {
+    if (state) this.panel.hidden = !state.configured || !state.speeds;
+    for (const [pump, row] of Object.entries(this.rows)) {
+      const speed = state?.speeds?.[pump];
+      const known = speed?.valid && Number.isFinite(speed.voltage);
+      row.valid = Boolean(known && state.valid && state.configured && !busy);
+      row.confirmed.textContent = known ? `回读 ${speed.voltage.toFixed(3)} V` : '回读 —';
+      if (known && !row.edited && this.pending !== pump) {
+        row.input.value = speed.voltage;
+        this.renderInput(pump);
+      }
+    }
+    this.render();
+  }
+
   renderInput(pump) {
-    const input = this.inputs[pump];
-    const value = Number(input.value).toFixed(1);
-    this.values[pump].textContent = `${value} V`;
-    input.setAttribute('aria-valuetext', `${value} V`);
-    input.style.setProperty('--control-value', input.value);
+    const {input, value} = this.rows[pump];
+    value.textContent = `${Number(input.value).toFixed(1)} V`;
+    input.setAttribute('aria-valuetext', value.textContent);
   }
 
   async apply(pump) {
-    if (!this.allowed || this.pending.has(pump)) return;
-    const voltage = Number(this.inputs[pump].value);
+    const row = this.rows[pump];
+    if (!this.allowed || !row?.valid || this.pending) return;
+    const voltage = Number(row.input.value);
     if (!Number.isFinite(voltage) || voltage < 0 || voltage > 5) return;
-    this.pending.add(pump);
+    this.pending = pump;
+    row.edited = true;
+    row.result.textContent = '';
     this.render();
     try {
       await this.send({pump, voltage});
+      row.result.className = 'hint';
+      row.result.textContent = `已确认写入 ${voltage.toFixed(1)} V`;
+    } catch (error) {
+      row.result.className = 'hint error';
+      row.result.textContent = /analog speed readback mismatch/.test(error.message)
+        ? '写入后回读不一致，请核对模块输出。'
+        : `调速未确认，请核对输出。${error.message}`;
     } finally {
-      this.pending.delete(pump);
+      this.pending = null;
       this.render();
     }
   }
 
   render() {
-    for (const button of this.buttons) {
-      const pump = button.dataset.speedApply;
-      button.disabled = !this.allowed || this.pending.has(pump);
-      button.textContent = this.pending.has(pump) ? '写入中…' : `应用${pump === 'left' ? '左' : '右'}泵`;
-    }
-    for (const [pump, input] of Object.entries(this.inputs)) {
-      input.disabled = !this.allowed || this.pending.has(pump);
+    for (const [pump, row] of Object.entries(this.rows)) {
+      row.input.disabled = row.button.disabled = !this.allowed || !row.valid || Boolean(this.pending);
+      row.button.textContent = this.pending === pump ? '正在确认…' : `应用${pump === 'left' ? '左' : '右'}泵`;
     }
   }
 }

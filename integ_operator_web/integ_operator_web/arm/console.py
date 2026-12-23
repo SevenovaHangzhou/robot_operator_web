@@ -7,7 +7,10 @@ the browser only proposes targets.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
+import re
 import threading
 import time
 from typing import Callable, Mapping, Optional, Sequence
@@ -23,6 +26,7 @@ from .console_types import (
     Robot,
 )
 from .lease import ArmLease
+from .target_collision import TargetCollision
 from .model import ArmModel
 from .poses import PoseError, PoseStore
 from ..audit import CURRENT_OPERATION
@@ -51,6 +55,7 @@ class ArmConsole(ArmLease):
         self._wait = wait
         self._lock = threading.RLock()
         self.robot = Robot()
+        self.target_collision = TargetCollision()
         self._vacuum_pressure: dict[str, dict] = {}
         self.model: Optional[ArmModel] = None
         self.model_error = "等待机器人模型"
@@ -259,10 +264,30 @@ class ArmConsole(ArmLease):
                 "gear": gear.name,
             }
 
+    def preview_target(self, target, gear_name):
+        with self._lock:
+            preview = self.preview(target, gear_name)
+            model = self.model
+            goal = {name: float(target[name]) for name in self.joint_names}
+            positions = dict(self.robot.positions)
+        # Mesh loading and distance queries must not hold the feedback/lease lock.
+        collision = self.target_collision.inspect(model, goal, positions)
+        with self._lock:
+            if self.model.source_sha256 != model.source_sha256:
+                raise ConsoleError("target_changed", "模型已变化，请重新预览目标")
+        # Small feedback jitter on a held arm must not invalidate an unchanged warning.
+        review = [model.source_sha256, goal, gear_name, collision['status'], collision.get('links')]
+        review_id = hashlib.sha256(json.dumps(review, sort_keys=True).encode()).hexdigest()
+        return dict(preview, collision=collision, target_review_id=review_id, model_sha256=model.source_sha256)
+
     def execute(
         self, session: str, target: Mapping[str, float], gear_name: str, label: str = "",
-        *, _sequence: Optional[dict] = None,
+        *, _sequence: Optional[dict] = None, target_review_id=None,
     ) -> dict:
+        if target_review_id is not None:
+            checked = self.preview_target(target, gear_name)
+            if target_review_id != checked["target_review_id"]:
+                raise ConsoleError("target_changed", "目标、模型或碰撞结果已变化，请重新预览")
         if self.modes is not None and _sequence is None:
             with self._lock:
                 self._require_lease(session)
@@ -276,12 +301,15 @@ class ArmConsole(ArmLease):
         with self._select_mode(session, "jtc", continuation=_sequence is not None):
             with self._lock:
                 self._require_lease(session)
+                if target_review_id is not None and checked["model_sha256"] != self.model.source_sha256:
+                    raise ConsoleError("target_changed", "模型已变化，请重新预览目标")
                 if self._execution is not None or self._sequence is not _sequence:
                     raise ConsoleError("busy", "上一段运动或序列尚未结束")
                 reason = self._motion_ready()
                 if reason:
                     raise ConsoleError("not_ready", reason)
-                gear = self.config.gear(gear_name)
+                gear = (self._sequence_gear(gear_name, _sequence["workflow"])
+                        if _sequence is not None else self.config.gear(gear_name))
                 goal = self._check_target(target)
                 start = self._measured()
                 if _sequence is not None and _sequence.get("workflow"):
@@ -308,6 +336,18 @@ class ArmConsole(ArmLease):
         except PoseError as exc:
             raise ConsoleError("bad_pose", str(exc)) from exc
         return self.execute(session, dict(zip(self.joint_names, values)), gear_name, name)
+
+    def _sequence_gear(self, name: str, workflow) -> Gear:
+        """Only the verified package observer can provide a sequence-local gear."""
+        extra = getattr(workflow, "experiment_gears", {})
+        if name not in extra:
+            return self.config.gear(name)
+        gear = extra[name]
+        if (not re.fullmatch(r"exp_[a-zA-Z0-9_-]{1,60}", name)
+                or not isinstance(gear, Gear) or gear.name != name or gear.prismatic_limits is not None
+                or any(g.name == name for g in self.config.gears)):
+            raise ConsoleError("bad_gear", "实验专属档位无效，或与现场档位或移动轴限制冲突")
+        return gear
 
     def run_sequence(
         self, session: str, names: Sequence[str], gear_name: str, dwell_s: float = 0.0,
@@ -337,10 +377,12 @@ class ArmConsole(ArmLease):
             if (isinstance(dwell, bool) or not isinstance(dwell, (int, float))
                     or not math.isfinite(dwell) or dwell < 0):
                 raise ConsoleError("bad_dwell", f"第 {index} 段停留时间必须为非负有限秒数")
-            self.config.gear(step["gear"])
+            gear = self._sequence_gear(step["gear"], _workflow)
             normalized.append({"name": step["name"], "gear": step["gear"], "dwell_s": float(dwell)})
             if _workflow is not None:
                 normalized[-1]["target"] = dict(step["target"])
+                if gear.name in getattr(_workflow, "experiment_gears", {}):
+                    normalized[-1]["experiment_velocity_deg_s"] = math.degrees(gear.limits.velocity)
         names = [step["name"] for step in normalized]
         with self._lock:
             self._require_lease(session)
