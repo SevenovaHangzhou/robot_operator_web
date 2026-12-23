@@ -256,6 +256,10 @@ function attachReceivedSequences(library) {
   const load = element('button', '整组载入', 'load-batch');
   load.type = 'button';
   load.className += ' primary';
+  const bundleRun = element('button', '一键执行整组');
+  bundleRun.type = 'button';
+  bundleRun.className = 'primary';
+  bundleRun.hidden = true;
   const unload = element('button', '退出批次，返回普通编排');
   unload.type = 'button';
   unload.hidden = true;
@@ -282,6 +286,7 @@ function attachReceivedSequences(library) {
     review,
     hint,
     load,
+    bundleRun,
     action,
     result,
     unload,
@@ -368,6 +373,16 @@ function attachReceivedSequences(library) {
     library.refreshPoseRows?.();
   }
   const selected = () => visible.find((b) => b.id === select.value);
+  const bundleOf = (batch) => {
+    if (!batch?.bundle?.id) return [];
+    return catalog.sequences
+      .filter((row) => row.bundle?.id === batch.bundle.id)
+      .sort((a, b) => (a.bundle.index || 0) - (b.bundle.index || 0));
+  };
+  const bundleSummary = (rows) => {
+    const match = rows[0]?.bundle?.label?.match(/·\s*(\d+)组\/(\d+)批/);
+    return match ? `${match[1]}组/${rows.length}批` : `${rows.length}批`;
+  };
   const option = (value, text) => {
     const item = element('option', text);
     item.value = value;
@@ -389,6 +404,18 @@ function attachReceivedSequences(library) {
       if (!library.reviewReceived || !b.review_id) return '缺少整组核对信息，请刷新后核对。';
       if (status?.lease !== 'you') return '请由持有机械臂控制权的操作员确认兼容并载入。';
     }
+    return '';
+  }
+  function bundleBlocked(rows) {
+    if (!rows.length) return '当前批次不属于整组动作包';
+    const expected = rows[0]?.bundle?.total;
+    if (Number.isInteger(expected) && rows.length !== expected) return `整组尚未完整接收，当前 ${rows.length}/${expected} 批`;
+    if (Number.isInteger(expected) && rows.some((row, index) => row.bundle?.index !== index + 1))
+      return '整组接收顺序不完整，请刷新接收列表';
+    if (rows.some((row) => unavailable(row, catalog.identity))) return '整组中有无法核验的批次，请刷新接收列表';
+    if (rows.some((row) => blocked(row))) return '整组中有批次未完成模型、档位或状态核验';
+    if (rows.some((row) => row.pending_model_review.length)) return '请先完成整组全部位姿的模型核对';
+    if (!library.runReceivedBundle) return '当前页面不支持整组执行，请刷新页面';
     return '';
   }
 
@@ -444,6 +471,10 @@ function attachReceivedSequences(library) {
     gear.disabled = busy || library.locked();
     unload.disabled = busy || library.locked();
     load.disabled = busy || !!reason;
+    const bundleRows = bundleOf(b), bundleReason = bundleBlocked(bundleRows);
+    bundleRun.hidden = bundleRows.length < 2;
+    bundleRun.disabled = busy || !!bundleReason || library.locked();
+    message(bundleRun, busy ? '正在核验…' : bundleRows.length ? `一键执行整组（${bundleSummary(bundleRows)}）` : '一键执行整组');
     message(load, busy ? '正在核验…' : count && library.reviewReceived ? '确认模型兼容并整组载入' : '整组载入');
     message(
       hint,
@@ -513,6 +544,9 @@ function attachReceivedSequences(library) {
           problem = error.message;
         }
       }
+      const bundleRows = bundleOf(b);
+      bundleRun.hidden = bundleRows.length < 2;
+      bundleRun.title = bundleRows.length ? (bundleBlocked(bundleRows) || '按包内顺序逐批执行') : '';
       if (count && connected() && library.reviewReceived && b.review_id) {
         try {
           review.append(...reviewTable(b, catalog.identity));
@@ -627,6 +661,7 @@ function attachReceivedSequences(library) {
       x.fixed_axis_snapshot,
       x.observed_pose_identity,
       x.source_preview_only,
+      x.bundle,
       x.experiment_zero,
       x.source_error,
     ]);
@@ -718,6 +753,27 @@ function attachReceivedSequences(library) {
   });
   gear.onchange = exitBatch;
   load.onclick = loadSelected;
+  bundleRun.onclick = async () => {
+    const b = selected(), rows = bundleOf(b), reason = bundleBlocked(rows);
+    if (busy || reason) {
+      if (reason) library.toast(reason, true);
+      return;
+    }
+    if (!confirm(`整组动作包共 ${bundleSummary(rows)}，将按 18141 顺序逐批执行。\n每批执行前都会重新预览并检查控制权、反馈、模型和路径。\n确认后机械臂将运动。`)) return;
+    const key = library.key;
+    busy = true;
+    library.updateReceivedSequences();
+    try {
+      await library.runReceivedBundle(rows);
+      library.toast(`整组执行已提交，共 ${rows.length} 批。`);
+    } catch (error) {
+      library.toast('整组执行中止：' + error.message, true);
+    } finally {
+      busy = false;
+      library.updateReceivedSequences();
+      if (library.key !== key) void library.refreshReceivedSequences();
+    }
+  };
   const refreshOpen = () => {
     if (host?.open && library.key && !library.locked()) void library.refreshReceivedSequences();
   };

@@ -94,6 +94,7 @@ def _batch(record, poses, gears):
         id=record["sha256"],
         package_id=record["package_id"],
         label=record["label"],
+        bundle=record.get("bundle"),
         steps=record["steps"],
         expected_poses=record["expected_poses"],
         observed_pose_identity=record["observed_pose_identity"],
