@@ -3,4 +3,4 @@
 # RT-Control internal endpoints listed in README.md. Bump with a PR; tools/check_compat.py checks it.
 robot_driver:
   repository: https://github.com/SevenovaHangzhou/robot_driver.git
-  revision: "439987c7ec501b5b1389faf17e05ddc7473ea728"
+  revision: "bc73cdcbe2d3f21beb6ced5e717be4d8fa6e8406"
