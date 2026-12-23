@@ -118,8 +118,14 @@ systemctl --user daemon-reload && systemctl --user enable --now robot-operator-w
 
 ## 可选：18141动作包接收
 
-工作站发送完整签名数据包，机器人本地持久化后，操作员在 `/arm` 的“载入动作序列 · 来自18141”中选择并载入，再点击“播放收到的序列”。接收列表每5秒更新；载入不使能、不获取控制权、不运动。载入后目标、档位及停留锁定；普通位姿库和预设继续保留。停止、断线和控制权规则仍由原ArmConsole处理，当前不是断网自主执行。
+工作站发送正式实验包，机器人本地持久化后，操作员在 `/arm` 的“载入动作序列 · 来自18141”中选择并载入，再点击“播放收到的序列”。接收列表每5秒更新；载入不使能、不获取控制权、不运动。载入后目标、档位及停留锁定；普通位姿库和预设继续保留。停止、断线和控制权规则仍由原ArmConsole处理，当前不是断网自主执行。
 
-可选Python包 `robot-experiment-transfer==1.1.0` 由 [robot_dynamic_parameter_Identification](https://github.com/SevenovaHangzhou/robot_dynamic_parameter_Identification) 的 `toolchain/remote_execution` 构建。机器人不需要18141、MuJoCo或分析库。使用固定提交构建并核验wheel后安装到专用目录；设置 `OPERATOR_WEB_PYTHONPATH` 指向该目录，`ROBOT_EXPERIMENT_RECEIVER_CONFIG` 指向机器人本地接收配置。未设置接收配置时不导入依赖、不注册接收路由，原操作保持不变；开启时缺依赖直接报错，不静默降级。
+接收端启用 `pose_library_sync` 后，进入 **位姿与序列 → 18141 接收列表 → 选择批次 → 确认模型兼容并整组载入 → 人工执行**。已核对的批次可直接整组载入。核对前请检查现场机器、标定、固定轴快照和目标值。执行前会预览并再次确认。退出批次即可返回原草稿。过期、位姿缺失或来源异常的批次归入只读历史记录。
+
+- 接收组件 1.4.0 和 1.5.0 的 `received-pose-sequence/1` 导入记录由 18110 原生读取。保留部署中的 `sequence_library_sha256` 配置。未开启同步时沿用原功能。
+- 登录后可读取 `GET /api/arm/received-batches`。只有持有控制权的操作员能通过原机械臂连接提交 `review_received_poses`。服务端核对原包和整组位姿，一次性更新兼容记录。共享同一位姿副本的批次会共享核对结果。
+- 预览包只提供普通位姿副本，沿用 `preview_sequence` 和 `run_sequence` 的人工执行流程。接收、选择、核对和载入均不启动运动。正式实验包独立使用 `run_experiment_package` 和执行台账。两者的结果分开记录。
+
+可选Python包 `robot-experiment-transfer` 由 [robot_dynamic_parameter_Identification](https://github.com/SevenovaHangzhou/robot_dynamic_parameter_Identification) 的 `toolchain/remote_execution` 构建。机器人不需要18141、MuJoCo或分析库。使用固定提交构建并核验wheel后安装到专用目录；设置 `OPERATOR_WEB_PYTHONPATH` 指向该目录，`ROBOT_EXPERIMENT_RECEIVER_CONFIG` 指向机器人本地接收配置。未设置接收配置时不导入依赖、不注册接收路由，原操作保持不变；开启时缺依赖直接报错，不静默降级。
 
 部署配置和验证步骤见 [动作包交接](docs/experiment-transfer.md)。该扩展仅增加HTTP数据传输和既有WebSocket命令，不增加ROS/硬件接口。接收端只接受绑定当前模型、规划器、关节顺序、逐轴单位、档位和现场上下文的签名包；配置不同必须重新生成并审核，不能通过复制哈希解锁。

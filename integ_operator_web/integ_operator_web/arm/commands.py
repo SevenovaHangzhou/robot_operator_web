@@ -2,6 +2,7 @@
 
 from typing import Optional
 from .console_types import ConsoleError
+from . import received_batches
 
 RESET_OK_STAGES = {"success", "already_clear"}
 RESET_HINTS = {
@@ -20,6 +21,16 @@ class ArmCommands:
         self._set_enabled, self._reset_fault = set_enabled, reset_fault
         self._vacuum, self.receiver = vacuum, receiver
         self._battery_keys = battery_keys
+
+    def _batch_receiver(self):
+        if self.entry != "arm":
+            raise ValueError("请在关节控制页核对接收批次")
+        return self.receiver()
+
+    def _preview_sequence(self, body):
+        if "received_id" in body:
+            return received_batches.preview(self._batch_receiver(), body["steps"], body["received_id"])
+        return self.console.preview_sequence(body.get("steps"))
 
     def command(self, kind: str, connection: str, body: dict) -> Optional[dict]:
         console = self.console
@@ -68,7 +79,9 @@ class ArmCommands:
                 return console.preview_target(body["target"], body["gear"])
             return console.preview(body["target"], body["gear"])
         elif kind == "preview_sequence":
-            return console.preview_sequence(body["steps"])
+            return self._preview_sequence(body)
+        elif kind == "review_received_poses":
+            return received_batches.review(self._batch_receiver(), connection, body)
         elif kind == "review_pose":
             return console.review_pose(connection, body['name'])
         elif kind == "execute":
@@ -90,8 +103,10 @@ class ArmCommands:
                 raise ValueError("只接受已接收包编号与幂等请求编号")
             return receiver.start(connection, body["package_id"], body["request_id"])
         elif kind == "run_sequence":
+            if 'received_id' in body and not body.get('preview_id'):
+                raise ValueError("请先预览接收批次")
             if body.get('preview_id') is not None:
-                current = console.preview_sequence(body.get('steps'))
+                current = self._preview_sequence(body)
                 if not current['valid'] or current['preview_id'] != body['preview_id']:
                     raise ConsoleError('sequence_changed', '序列或位姿已变化，请重新预览')
             return console.run_sequence(

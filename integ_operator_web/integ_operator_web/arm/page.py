@@ -22,6 +22,7 @@ from ..operators import Operators
 from ..session import PAGE_WS_HEARTBEAT_S, Sessions, same_origin
 from .console import ArmConsole, ConsoleError
 from .commands import ArmCommands
+from . import received_batches
 from .model import MESH_URL_PREFIX, ModelError, load_arm_model, resolve_mesh, without_visuals
 
 PAGE = "arm"
@@ -92,6 +93,9 @@ class ArmPage:
         self._endpoint = bind(app, "/OperatorArm", command=self._commands.command,
                               snapshot=self.console.status)
         app.router.add_get("/arm", self._index)
+        # Receiver 1.4/1.5 pins and rewrites /static/arm/sequence-library.mjs.
+        # Serve the same unmodified file here so only the native inbox is mounted.
+        app.router.add_get("/arm/sequence-library.mjs", self._sequence_library)
         app.router.add_get("/api/arm/info", self._info)
         app.router.add_get("/api/arm/vacuum", self._vacuum_status)
         app.router.add_get("/api/arm/battery_keys", self._battery_keys_status)
@@ -107,6 +111,8 @@ class ArmPage:
             from remote_execution.receiver import configured
             self.experiment_receiver = configured(self)
             self.experiment_receiver.attach(app)
+            if self.entry == "arm" and received_batches.enabled(self.experiment_receiver):
+                app.router.add_get("/api/arm/received-batches", self._received_batches)
         app.on_shutdown.append(self._on_shutdown)
         app.on_cleanup.append(self._wait_disconnects)
         app.cleanup_ctx.append(self._authority_worker)
@@ -155,6 +161,15 @@ class ArmPage:
             path = self._view_meshes.resolve(path)
         return web.FileResponse(path, headers=MESH_CACHE)
 
+    async def _sequence_library(self, request: web.Request) -> web.Response:
+        return web.FileResponse(self._web_dir / "sequence-library.mjs",
+                                headers={"Content-Type": "text/javascript", "Cache-Control": "no-store"})
+
+    async def _received_batches(self, request: web.Request) -> web.Response:
+        self._require_login(request)
+        result = await asyncio.to_thread(received_batches.catalog, self.experiment_receiver)
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
+
     async def _info(self, request: web.Request) -> web.Response:
         from hashlib import sha256
         self._require_login(request)
@@ -180,6 +195,7 @@ class ArmPage:
             {
                 **self.console.static_info(),
                 "urdf": urdf,
+                "received_batches": self.entry == "arm" and received_batches.enabled(self.experiment_receiver),
                 "arm_links": list(model.arm_links) if model else [],
                 "view_model": self._view_metadata,
                 "pose_identity": self.console.pose_identity() if self.console.model else None,

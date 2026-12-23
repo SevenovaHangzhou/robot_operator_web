@@ -12,7 +12,10 @@ import { headControls } from "../head/app.js";
 import {canSwitch} from '../jog/reach-state.mjs';
 import {ControllerMode} from './controller-mode.mjs';
 import {operationHistory} from '../operation-history.mjs';
-import {SequenceLibrary} from './sequence-library.mjs';
+import {SequenceLibrary} from '/arm/sequence-library.mjs';
+import {withReceivedBatches} from './received-batches.mjs';
+
+const ArmSequenceLibrary = withReceivedBatches(SequenceLibrary);
 import {waitingRequest, takeRequest, disconnectRequests, waitingText} from '../pending-request.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -272,7 +275,8 @@ async function loadInfo() {
   buildJoints();
   renderPoses(info.poses);
   renderSequence();
-  sequenceLibrary.configure(info.pose_identity);
+  sequenceLibrary.configure(info.pose_identity, info.received_batches);
+  if (info.received_batches) void received.refresh();
   const modelKey = info.urdf + JSON.stringify(info.arm_links || []);
   if (modelKey !== loadedModelKey) {
     loadedViewModelKey = null;
@@ -534,7 +538,15 @@ $("pose-form").addEventListener("submit", async (event) => {
 function renderPoses(poses) {
   if (JSON.stringify(poses) === JSON.stringify(state.poses)) return;
   state.poses = poses;
-  $("poses").replaceChildren(...poses.map((pose) => {
+  if (sequenceLibrary?.key) void sequenceLibrary.refreshReceivedSequences?.();
+  drawPoseRows(poses);
+  // Keep invalid references visible so the operator can repair a draft.
+  if (state.info) renderSequence();
+  updateButtons();
+}
+
+function drawPoseRows(poses) {
+  $("poses").replaceChildren(...poses.filter(p => !sequenceLibrary?.isReceivedPose?.(p)).map((pose) => {
     const item = document.createElement("li");
     const label = document.createElement("span");
     label.textContent = pose.name;
@@ -591,9 +603,6 @@ function renderPoses(poses) {
     }
     return item;
   }));
-  // Keep invalid references visible so the operator can repair a draft.
-  if (state.info) renderSequence();
-  updateButtons();
 }
 
 function renderSequence() {
@@ -679,18 +688,19 @@ function renderSequence() {
   if (!running && !state.experimentPackage) sequenceLibrary?.persist();
 }
 
-async function previewSequence() {
-  const result = await post('/api/preview_sequence', {steps: state.sequence});
+async function previewSequence(steps = state.sequence, batch = null) {
+  const result = await post('/api/preview_sequence', {steps, received_id: batch?.id});
+  if (batch && sequenceLibrary.receivedDraft() !== batch) throw Error('已切换接收批次，请重新预览。');
   $('sequence-preview-result').textContent = result.steps.map((step, index) => step.valid
-    ? `${index + 1}. ${step.name}：运动约 ${step.motion_s.toFixed(1)} s，停留 ${step.dwell_s.toFixed(1)} s`
-    : `${index + 1}. ${step.name}：${step.message}`).join('\n') +
+    ? `${index + 1}. ${batch?.labels.get(step.name) || step.name}：运动约 ${step.motion_s.toFixed(1)} s，停留 ${step.dwell_s.toFixed(1)} s`
+    : `${index + 1}. ${batch?.labels.get(step.name) || step.name}：${step.message}`).join('\n') +
     (result.valid ? `\n合计约 ${result.total_s.toFixed(1)} s（以执行结果为准）` : '\n请修正上述步骤后再执行');
   return result;
 }
 $('sequence-preview').addEventListener('click', () => guarded(previewSequence));
 
 $("sequence-run").addEventListener("click", async () => {
-  if (!state.sequence.length) return;
+  if (!state.sequence.length && !sequenceLibrary?.receivedActive?.()) return;
   if (state.experimentPackage) {
     if (!confirm(`播放收到的序列「${state.experimentPackage.preset_id}」？\n请核对现场、载荷、起点和周边空间；点击后机械臂将运动。`)) return;
     await guarded(async () => {
@@ -700,10 +710,16 @@ $("sequence-run").addEventListener("click", async () => {
       await received.refresh();
     });
   } else await guarded(async () => {
-    const result = await previewSequence();
+    const batch = sequenceLibrary.receivedDraft();
+    const steps = batch?.steps || state.sequence;
+    const snapshot = JSON.stringify(steps);
+    const result = await previewSequence(steps, batch);
     if (!result.valid) return;
-    if (confirm(`依次执行 ${state.sequence.length} 个位姿？预计 ${result.total_s.toFixed(1)} 秒（含停留）。\n请核对下方整段预览和现场空间。`)) {
-      return post('/api/run_sequence', {steps: state.sequence, preview_id: result.preview_id});
+    if (batch !== sequenceLibrary.receivedDraft() || $("sequence-run").disabled ||
+        snapshot !== JSON.stringify(batch?.steps || state.sequence))
+      throw Error('批次、草稿或控制状态已变化，请重新核对。');
+    if (confirm(`${batch ? batch.label + "\n" : ""}依次执行 ${steps.length} 个位姿？预计 ${result.total_s.toFixed(1)} 秒（含停留）。\n请核对整段预览和现场空间。`)) {
+      return post('/api/run_sequence', {steps, received_id: batch?.id, preview_id: result.preview_id});
     }
   });
 });
@@ -837,12 +853,14 @@ function updateButtons() {
   }
   for (const button of $("poses").querySelectorAll("button.motion")) button.disabled = !ready || sequencing || button.dataset.incompatible === 'true';
   for (const button of $("poses").querySelectorAll("button.add")) button.disabled = sequencing || Boolean(state.experimentPackage) || button.dataset.incompatible === 'true';
-  $('sequence-preview').disabled = !state.info || !state.sequence.length || Boolean(state.experimentPackage) || sequencing || Boolean(pending.size);
+  $('sequence-preview').disabled = sequenceLibrary?.receivedActive?.() || !state.info || !state.sequence.length || Boolean(state.experimentPackage) || sequencing || Boolean(pending.size);
   for (const button of $("poses").querySelectorAll("button:not(.motion):not(.add)")) button.disabled = !mine;
-  $("sequence-run").disabled = !ready || sequencing || !state.sequence.length ||
+  $("sequence-run").disabled = !ready || sequencing || !(sequenceLibrary?.receivedActive?.() || state.sequence.length) ||
     Boolean(state.experimentPackage && (!received || received.model.reason(received.model.rows.find(r => r.package_id === state.experimentPackage.package_id))));
-  $("sequence-run").textContent = state.experimentPackage ? "播放收到的序列" : "依次执行";
+  $("sequence-run").textContent = state.experimentPackage ? "播放收到的序列" :
+    sequenceLibrary?.receivedActive?.() ? "人工执行" : "依次执行";
   received?.update();
+  sequenceLibrary?.updateReceivedAction?.();
   $("sequence-dwell").disabled = sequencing;
   $("sequence-apply").disabled = sequencing || !state.sequence.length || Boolean(state.experimentPackage);
   $("sequence-clear").disabled = sequencing || !state.sequence.length;
@@ -905,12 +923,21 @@ setInterval(() => { $('request-wait').textContent = waitingText(pending); }, 500
   list.parentNode.insertBefore(note, list);
 })().catch((error) => toast(`测试序列入口不可用：${error.message}`, true));
 
-received = receivedSequencesUI({state,render:() => state.info && renderSequence(),toast});
-sequenceLibrary = new SequenceLibrary($('sequence').parentNode, {
+received = receivedSequencesUI({
+  state, render: () => state.info && renderSequence(), toast,
+  onPreviews: rows => sequenceLibrary?.showPreviewReceipts?.(rows),
+  batchLoaded: () => sequenceLibrary?.receivedActive?.(),
+});
+sequenceLibrary = new ArmSequenceLibrary($('sequence').parentNode, {
   getSteps: () => state.sequence,
   load: steps => { state.sequence = steps; renderSequence(); toast('已载入序列草稿，尚未执行'); },
   locked: () => Boolean(state.status?.sequence || state.experimentPackage), toast,
 });
+sequenceLibrary.reviewStatus = () => state.status;
+sequenceLibrary.refreshPoseRows = () => { drawPoseRows(state.poses); updateButtons(); };
+sequenceLibrary.refreshControls = updateButtons;
+sequenceLibrary.reviewReceived = (package_id, sequence_id, review_id) =>
+  post('/api/review_received_poses', {package_id, sequence_id, review_id});
 
 // An existing session (e.g. from the chassis page) connects directly; otherwise 4401 shows login.
 start();

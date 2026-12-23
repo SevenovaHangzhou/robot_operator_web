@@ -214,3 +214,38 @@ details.card > :not(summary) { margin-top: 12px; }
 .sequence-library input[type="text"] { min-width: 100px; flex: 1; }
 .sequence-library .hint { flex-basis: 100%; }
 .sequence-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Ordinary copies in the 18141 inbox. The rest of the arm page keeps its own layout. */
+#received-batches summary { cursor: pointer; }
+#received-batches .history-heading { cursor: pointer; color: var(--t2); }
+#received-batches .step-title { display: block; color: var(--accent,#a99bff); }
+#received-batches .axis-name { display: block; color: var(--t2); }
+#received-batches .selection-state { display: block; margin-top: 4px; font-size: 13px; color: var(--t2); }
+#received-batches .history-reason { display: block; margin: 4px 0 0 16px; color: var(--t2); }
+#received-batches .target-name { display: block; margin: 4px 0; color: var(--t2); }
+#received-batches .inbox-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+#received-batches .run-action { display: grid; }
+#received-batches .target-axes { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,96px),1fr)); gap: 6px; }
+#received-batches .refresh { font-size: 13px; }
+#received-batches .batch-hint { font-size: 13px; line-height: 1.55; margin: 8px 0; color: var(--t2); }
+#received-batches .sync-note { font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+#received-batches .review { line-height: 1.55; font-size: 13px; }
+#received-batches .zero-values { line-height: 1.6; }
+#received-batches .batch-history { margin-top: 12px; font-size: 13px; line-height: 1.55; }
+#received-batches .selection-note { margin: 10px 0; line-height: 1.55; overflow-wrap: anywhere; }
+#received-batches .batch-zero { margin: 8px 0; font-size: 13px; overflow-wrap: anywhere; }
+#received-batches .preview-result { max-height: 225px; overflow: auto; }
+#received-batches .batch-details { max-width: 100%; overflow: auto; margin: 10px 0; }
+#received-batches { min-width: 0; max-width: 100%; padding: 14px; border: 1px solid #91a6bc66; border-radius: 12px; background: #91a6bc08; contain: inline-size; }
+#received-batches .common-target { overflow-wrap: anywhere; line-height: 1.6; }
+#received-batches .review-scroll { overflow: auto; max-height: min(285px,32vh); scrollbar-width: thin; }
+#received-batches .history-scroll { overflow: auto; max-height: min(300px,35vh); margin-top: 8px; scrollbar-width: thin; }
+#received-batches .past-steps { padding-left: 24px; }
+#received-batches .target-cell { padding: 10px 0; border-top: 1px solid #91a6bc55; overflow-wrap: anywhere; }
+#received-batches .axis { padding: 4px; background: #91a6bc12; border-radius: 4px; }
+#received-batches .history-entry { padding: 9px 0; border-top: 1px solid #91a6bc44; overflow-wrap: anywhere; }
+#received-batches .step-cell { text-align: left; padding: 5px 3px; border-bottom: 1px solid #91a6bc55; }
+#received-batches .step-table { width: 100%; font-size: 13px; overflow-wrap: anywhere; }
+#received-batches .load-batch { width: 100%; height: auto; min-height: 40px; white-space: normal; }
+#received-batches .batch-choice { width: 100%; min-width: 0; }
+#received-batches .review-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }
