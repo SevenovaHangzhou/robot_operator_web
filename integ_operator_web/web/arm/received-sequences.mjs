@@ -65,7 +65,7 @@ export function experimentSpeed(step, running, loaded) {
   return {name: step.gear, label: `实验 ${Number(speed.toPrecision(12))}°/s`};
 }
 
-export function receivedSequencesUI({state, render, toast, read = async path => {
+export function receivedSequencesUI({state, render, toast, onPreviews, batchLoaded, read = async path => {
   const response = await fetch(path, {cache:'no-store'});
   if (!response.ok) {
     if (response.status === 404) throw new Error('当前操作台未启用18141接收端');
@@ -85,7 +85,7 @@ export function receivedSequencesUI({state, render, toast, read = async path => 
     // Loading always waits for the poll and revalidates the exact package.
     const blocked = polling ? !select.value || select.selectedOptions[0]?.disabled :
       Boolean(model.reason(model.rows.find(r => r.package_id === select.value)));
-    load.disabled = loading || !state.status || !state.info || Boolean(state.status.sequence || state.status.moving) || blocked;
+    load.disabled = loading || batchLoaded?.() || !state.status || !state.info || Boolean(state.status.sequence || state.status.moving) || blocked;
   }
   function refresh() {
     if (loading || polling) return polling;
@@ -94,7 +94,13 @@ export function receivedSequencesUI({state, render, toast, read = async path => 
   }
   async function populate() {
     try {
-      const rows = await model.refresh(), previous = select.value;
+      const all = await model.refresh(), previous = select.value;
+      const separate = state.info?.received_batches === true;
+      const rows = separate ? all.filter(row => !row.preview_only) : all;
+      if (separate) {
+        onPreviews(all.filter(row => row.preview_only));
+        $('received-experiments').hidden = !rows.length && !linkedId && !state.experimentPackage;
+      }
       const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = '选择18141发来的动作序列';
       select.replaceChildren(placeholder, ...rows.map(row => {
         const option = document.createElement('option'), why = model.reason(row);
@@ -116,7 +122,10 @@ export function receivedSequencesUI({state, render, toast, read = async path => 
           note.textContent = linked ? `${linked.preset_id} · ${model.reason(linked)}` : '未找到链接中的动作包，请在18141核对下发状态。';
         }
       }
-    } catch (error) { note.textContent = error.message; }
+    } catch (error) {
+      if (state.info?.received_batches) $('received-experiments').hidden = false;
+      note.textContent = error.message;
+    }
     // Polling the inbox must not replace ordinary sequence inputs under the user's cursor.
   }
   load.addEventListener('click', async () => {
@@ -128,7 +137,7 @@ export function receivedSequencesUI({state, render, toast, read = async path => 
       if (select.value !== id) throw new Error('接收列表已变化，请重新选择动作序列');
       const loaded = await model.load(id,state.status,state.info);
       // State may change while the read is in flight.
-      if (select.value !== id || !state.status || state.status.sequence || state.status.moving) {model.loaded = previousLoaded;throw new Error('选择或运动状态已变化，请重新核对后载入');}
+      if (select.value !== id || batchLoaded?.() || !state.status || state.status.sequence || state.status.moving) {model.loaded = previousLoaded;throw new Error('选择或运动状态已变化，请重新核对后载入');}
       state.experimentPackage = loaded;
       state.sequence = loaded.steps.map(({name,gear,dwell_s}) => ({name,gear,dwell_s}));
       note.textContent = `已载入 ${loaded.preset_id}；${loaded.steps.length}段。核对后点击“播放收到的序列”。`;

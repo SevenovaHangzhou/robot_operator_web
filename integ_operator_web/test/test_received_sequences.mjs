@@ -137,3 +137,38 @@ try {
     assert.equal(reads,changed ? 2 : 4);
   }
 } finally { globalThis.setInterval = originalInterval; }
+
+// Native sync shows only formal packages here, preserving normal errors when a poll fails.
+globalThis.setInterval = () => 1;
+try {
+  const panel = document.getElementById('received-experiments');
+  const picker = document.getElementById('received-select');
+  picker.replaceChildren = (...entries) => { picker.entries = entries; };
+  const preview = {package_id:'PREVIEW_one', preview_only:true};
+  const formal = {...row, package_id:'PKG_one', expires_at:Date.now()/1000+300};
+  const packages = [preview];
+  let previews, active = false;
+  const ui = receivedSequencesUI({
+    state: {status:{}, info:{received_batches:true}}, render(){}, toast(){},
+    onPreviews: rows => { previews = rows; }, batchLoaded: () => active,
+    read: async () => ({packages, capabilities:{execution_enabled:true}}),
+  });
+  await new Promise(setImmediate);
+  assert.deepEqual(previews, [preview]);
+  assert.equal(panel.hidden, true);
+  packages.push(formal);
+  await ui.refresh();
+  assert.equal(panel.hidden, false);
+  assert.deepEqual(picker.entries.map(e => e.value), ['', 'PKG_one']);
+  picker.value = formal.package_id;
+  active = true;
+  ui.update();
+  assert.equal(document.getElementById('received-load').disabled, true);
+  packages.pop();
+  await ui.refresh();
+  assert.equal(panel.hidden, true);
+  ui.model.read = async () => { throw Error('offline'); };
+  await ui.refresh();
+  assert.equal(panel.hidden, false);
+  assert.equal(document.getElementById('received-status').textContent, 'offline');
+} finally { globalThis.setInterval = originalInterval; }
