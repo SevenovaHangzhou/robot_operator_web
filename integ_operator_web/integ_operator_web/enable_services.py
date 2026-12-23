@@ -1,4 +1,4 @@
-"""Blocking calls to the public enable and fault-reset services, shared by the arm and head pages.
+"""Blocking calls to RT-Control's internal enable and fault-reset services, shared by the arm and head pages.
 
 Callers run them from a worker thread (never the ROS executor or the aiohttp loop).
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 
-from robot_rt_control_interfaces.srv import RtEnable
+from rt_control_interfaces.srv import RtEnable
 
 ENABLE_TIMEOUT_S = 95.0
 # enable_manager waits up to 30 s for the group reset to settle.

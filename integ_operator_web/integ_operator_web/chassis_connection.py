@@ -13,7 +13,7 @@ from diagnostic_msgs.msg import DiagnosticArray
 from rcl_interfaces.srv import GetParameters
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 import robot_interfaces_qos
-from robot_rt_control_interfaces.srv import RtEnable
+from rt_control_interfaces.srv import RtEnable
 from std_msgs.msg import String
 
 from .teleop import TeleopError
