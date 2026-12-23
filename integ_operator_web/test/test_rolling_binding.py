@@ -15,11 +15,12 @@ def test_binding_uses_public_sender_for_epoch_sequence_ack_and_final():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     import rclpy
-    from robot_motion_interfaces.msg import RollingJointPoint, RollingJointTargetBatch
+    from robot_motion_interfaces.msg import RollingJointTargetBatch
     from robot_rt_control_interfaces.msg import RollingJointControlState
     import robot_interfaces_qos
 
     assert module.Sender.MAX_POINTS == RollingJointTargetBatch.MAX_POINTS
+    assert module.Sender.AXIS_COUNT == 15
     assert module.Sender.HOLDING == RollingJointControlState.HOLDING
     assert module.Sender.STATE_MAX_AGE_S > 0
     rclpy.init()
@@ -46,8 +47,9 @@ def test_binding_uses_public_sender_for_epoch_sequence_ack_and_final():
     thread = threading.Thread(target=executor.spin)
     thread.start()
     sender = module.Sender(200)
-    axes = len(RollingJointPoint().positions)
-    assert axes in (14, 15)
+    # Bounded ROS vectors start empty in Python; the sender binding exposes the
+    # protocol width from the generated C++ type.
+    axes = module.Sender.AXIS_COUNT
     positions = [0.0] * (axes - 1) + [0.23]
     window = {
         "replace_from": {"sec": 10, "nanosec": 20},

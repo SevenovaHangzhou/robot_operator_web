@@ -10,6 +10,7 @@ from .console_types import ConsoleError
 from .console_types import STATE_STALE_S
 from .rolling_hold import holding_identity
 from .rolling_axes import held_scope_axes
+from ..cartesian.rolling_capacity import point_capacity
 
 
 def time_ns(value):
@@ -122,6 +123,13 @@ class RollingOutput:
         if c.model is None or parameters is None:
             raise ConsoleError("jog_not_ready", "运行模型或 Rolling 参数未就绪")
         names = tuple(parameters["joints"])
+        sender_axes = getattr(self.sender, "AXIS_COUNT", None)
+        bounded = getattr(self.sender, "POINTS_BOUNDED", None)
+        wire_capacity = getattr(self.sender, "MAX_POINTS", None)
+        if (type(sender_axes) is not int or len(names) != sender_axes
+                or bounded is not True or type(wire_capacity) is not int
+                or wire_capacity < 2):
+            raise ConsoleError("jog_wire_mismatch", "Rolling 轴数或点序列与发送端编译接口不一致，请使用匹配接口重新构建")
         try:
             held_scope_axes(c.model.source_xml, c.joint_names, names)
         except ValueError as exc:
@@ -168,9 +176,10 @@ class RollingOutput:
     def _validate(self, window):
         parameters = self.bridge.rolling_parameters
         points = window["points"]
-        if type(window["final"]) is not bool or not 2 <= len(points) <= min(
-            self.sender.MAX_POINTS, parameters["buffer_capacity"]
-        ):
+        capacity = point_capacity(parameters)
+        wire_capacity = self.sender.MAX_POINTS
+        if (capacity > wire_capacity or type(window["final"]) is not bool or len(points) < 2
+                or len(points) > capacity):
             raise ValueError("invalid Rolling window")
         start, previous = time_ns(window["replace_from"]), -1
         for point in points:

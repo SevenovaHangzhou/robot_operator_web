@@ -2,6 +2,7 @@
 #include <chrono>
 #include <memory>
 #include <thread>
+#include <vector>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 #include <robot_interfaces_rolling_client/rolling_sender.hpp>
@@ -116,7 +117,9 @@ PYBIND11_MODULE(_rolling_sender, module)
                   .def("close", &Sender::close, py::call_guard<py::gil_scoped_release>());
   sender.attr("Phase") = module.attr("Phase");
   sender.attr("SendResult") = module.attr("SendResult");
+  sender.attr("AXIS_COUNT") = py::int_(rolling::Point{}.positions.max_size());
   sender.attr("MAX_POINTS") = py::int_(rolling::Batch::MAX_POINTS);
+  sender.attr("POINTS_BOUNDED") = py::bool_(true);
   sender.attr("HOLDING") = py::int_(rolling::ControllerState::HOLDING);
   sender.attr("STATE_MAX_AGE_S") =
     py::float_(std::chrono::duration<double>(rolling::kStateMaxAge).count());

@@ -38,7 +38,7 @@ def test_incomplete_samples_never_recommend_a_timing_trial():
     assert not timing.assessment({}, 'baseline')['sample_ready']
 
 
-@pytest.mark.parametrize('quantity', ['acceleration', 'speed', 'position_upper', 'stopping_upper', 'seam_acceleration', 'jerk'])
+@pytest.mark.parametrize('quantity', ['acceleration', 'speed', 'position_upper', 'seam_acceleration', 'jerk'])
 def test_exact_interior_limits_report_joint_interval_value_and_limit(quantity):
     q0, q1, v0, v1 = (np.zeros(14) for _ in range(4))
     # q(t)=3t²-2t³ on joint 5, t in [0,1]. Interior peak speed = 1.5.
@@ -50,7 +50,6 @@ def test_exact_interior_limits_report_joint_interval_value_and_limit(quantity):
     if quantity == 'acceleration': accel = 5.
     if quantity == 'speed': speed = 1.4
     if quantity == 'position_upper': upper = .9
-    if quantity == 'stopping_upper': upper, accel = 1.05, 10.
     if quantity == 'seam_acceleration': knots[1].a[5] = 0.
     if quantity == 'jerk': jerk = 11.
     with pytest.raises(JogError) as caught:

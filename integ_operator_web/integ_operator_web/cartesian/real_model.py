@@ -4,6 +4,7 @@ Optional arm collision constraints use the same artifact's collision geometry.
 An offline solution is not permission to execute it on hardware.
 """
 from numbers import Real
+import xml.etree.ElementTree as ET
 
 import mink
 import numpy as np
@@ -18,16 +19,28 @@ from .real_collision import ArmCollision
 class ArtifactMink:
     def __init__(self, xml, parameters, *, settings, mesh_lookup, collision_policy, held_joint_names=()):
         self.xml, self.parameters = xml, parameters
-        self.names = tuple(parameters['joints'])
+        try:
+            self.names = tuple(parameters['joints'])
+            bounds = [parameters[k] for k in
+                      ('joint_position_lower', 'joint_position_upper',
+                       'joint_velocity_limits', 'joint_acceleration_limits')]
+            margin = float(parameters['position_margin'])
+            stop_positive = np.asarray(parameters['joint_stop_deceleration_positive_limits'], dtype=float)
+            stop_negative = np.asarray(parameters['joint_stop_deceleration_negative_limits'], dtype=float)
+        except (TypeError, ValueError, KeyError) as exc:
+            raise JogError('real_limits', 'Rolling 位置余量或制动限值无效') from exc
         self.held_joint_names = tuple(held_joint_names)
         self.layout = ArmLayout(xml, self.names, settings)
         self.chains = self.layout.chains
         self.axis_count = len(self.names)
-        self.bounds = np.array([parameters[k] for k in
-                                ('joint_position_lower', 'joint_position_upper',
-                                 'joint_velocity_limits', 'joint_acceleration_limits')], dtype=float)
-        margin = float(parameters['position_margin'])
-        if self.bounds.shape != (4, self.axis_count) or not np.isfinite(self.bounds).all() or not np.isfinite(margin) or margin < 0:
+        self.bounds = np.array(bounds, dtype=float)
+        if (self.bounds.shape != (4, self.axis_count)
+                or stop_positive.shape != (self.axis_count,)
+                or stop_negative.shape != (self.axis_count,)
+                or not np.isfinite(self.bounds).all() or not np.isfinite(margin)
+                or margin < 0 or not np.isfinite(stop_positive).all()
+                or not np.isfinite(stop_negative).all()
+                or np.any(stop_positive <= 0) or np.any(stop_negative <= 0)):
             raise JogError('real_limits', 'Rolling 模型限值缺失或无效')
         if np.any(self.bounds[2:] <= 0) or np.any(self.bounds[0] + 2 * margin >= self.bounds[1]):
             raise JogError('real_limits', 'Rolling 模型限值范围无效')
@@ -38,6 +51,14 @@ class ArtifactMink:
                                      (self.bounds[2, indices], chain.velocity)):
                 if not np.allclose(actual, required, atol=1e-10, rtol=0):
                     raise JogError('real_limits', 'Rolling 限值与运行 URDF 不一致')
+        joints = {j.get('name'): j for j in ET.fromstring(xml).findall('joint')}
+        for name in self.layout.auxiliary_names:
+            index = self.names.index(name)
+            limit = joints[name].find('limit')
+            if limit is None or not np.allclose(
+                    self.bounds[[0, 1, 2], index],
+                    [float(limit.get(k)) for k in ('lower', 'upper', 'velocity')], atol=1e-10, rtol=0):
+                raise JogError('real_limits', 'Rolling 辅助轴限值与运行 URDF 不一致')
         self.bounds[0] += margin
         self.bounds[1] -= margin
         self.model, groups, sources = artifact_model(xml, self.names, settings=settings, mesh_lookup=mesh_lookup,

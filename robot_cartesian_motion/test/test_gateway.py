@@ -20,7 +20,8 @@ def test_production_gateway_retains_hold_anchor_and_resource_until_terminal(mode
     class Sender:
         Phase = NS(START_TIMED_OUT=6, INTERRUPTED=7, COMPLETED=3, STOPPED=4, REJECTED=5)
         SendResult = NS(SENT=0)
-        MAX_POINTS, HOLDING, STATE_MAX_AGE_S = 256, 0, .2
+        AXIS_COUNT, MAX_POINTS, HOLDING, STATE_MAX_AGE_S = 14, 256, 0, .2
+        POINTS_BOUNDED = True
         phase, sequence = 0, 0
 
         def status(self):
