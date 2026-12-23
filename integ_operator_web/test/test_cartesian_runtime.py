@@ -174,3 +174,38 @@ def test_overlapping_geometry_is_rejected_before_generating_windows(collision_mo
     with pytest.raises(JogError) as exc:
         RealRollingSource(model, positions | {'left_joint2': .1}, 'left')
     assert exc.value.code == 'real_collision'
+
+
+def test_joint_target_checks_goal_instead_of_feedback_and_rebuilds_on_change(robot):
+    from integ_operator_web.arm.model import load_arm_model
+    from integ_operator_web.arm.target_collision import TargetCollision
+    from integ_operator_web.arm.console_types import ConsoleError
+    xml, parameters, positions = robot
+    model = load_arm_model(xml, parameters['joints'])
+    query = TargetCollision(SETTINGS, lambda _: None)
+    assert query.inspect(model, positions, positions)['status'] == 'clear'
+    near = query.inspect(model, positions | {'left_joint2': .04}, positions)
+    assert near['status'] == 'near' and near['distance_mm'] == pytest.approx(20.)
+    target = positions | {'left_joint2': .08}
+    report = query.inspect(model, target, positions)
+    assert report['status'] == 'collision' and report['distance_mm'] == pytest.approx(-20.)
+    assert len(report['links']) == 2 and report['margin_mm'] == 30
+    assert query.inspect(model, positions, target)['status'] == 'clear'
+    changed = load_arm_model(xml.replace('<collision>', '<ignored>').replace('</collision>', '</ignored>'),
+                             parameters['joints'])
+    with pytest.raises(ConsoleError, match='缺少碰撞几何'):
+        query.inspect(changed, target, positions)
+
+
+def test_joint_target_requires_held_arm_feedback(robot):
+    from integ_operator_web.arm.model import load_arm_model
+    from integ_operator_web.arm.target_collision import TargetCollision
+    from integ_operator_web.arm.console_types import ConsoleError
+    xml, parameters, positions = robot
+    model = load_arm_model(xml, parameters['joints'][:7])
+    target = {name: 0. for name in parameters['joints'][:7]}
+    query = TargetCollision(SETTINGS, lambda _: None)
+    assert query.inspect(model, target, positions | {'left_joint2': .08})['status'] == 'collision'
+    for feedback in (target, positions | {'left_joint2': float('nan')}):
+        with pytest.raises(ConsoleError, match='缺少有效'):
+            query.inspect(model, target, feedback)

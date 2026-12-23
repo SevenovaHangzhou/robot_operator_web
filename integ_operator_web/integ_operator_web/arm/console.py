@@ -7,6 +7,8 @@ the browser only proposes targets.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 import threading
@@ -24,6 +26,7 @@ from .console_types import (
     Robot,
 )
 from .lease import ArmLease
+from .target_collision import TargetCollision
 from .model import ArmModel
 from .poses import PoseError, PoseStore
 from ..audit import CURRENT_OPERATION
@@ -52,6 +55,7 @@ class ArmConsole(ArmLease):
         self._wait = wait
         self._lock = threading.RLock()
         self.robot = Robot()
+        self.target_collision = TargetCollision()
         self._vacuum_pressure: dict[str, dict] = {}
         self.model: Optional[ArmModel] = None
         self.model_error = "等待机器人模型"
@@ -260,10 +264,30 @@ class ArmConsole(ArmLease):
                 "gear": gear.name,
             }
 
+    def preview_target(self, target, gear_name):
+        with self._lock:
+            preview = self.preview(target, gear_name)
+            model = self.model
+            goal = {name: float(target[name]) for name in self.joint_names}
+            positions = dict(self.robot.positions)
+        # Mesh loading and distance queries must not hold the feedback/lease lock.
+        collision = self.target_collision.inspect(model, goal, positions)
+        with self._lock:
+            if self.model.source_sha256 != model.source_sha256:
+                raise ConsoleError("target_changed", "模型已变化，请重新预览目标")
+        # Small feedback jitter on a held arm must not invalidate an unchanged warning.
+        review = [model.source_sha256, goal, gear_name, collision['status'], collision.get('links')]
+        review_id = hashlib.sha256(json.dumps(review, sort_keys=True).encode()).hexdigest()
+        return dict(preview, collision=collision, target_review_id=review_id, model_sha256=model.source_sha256)
+
     def execute(
         self, session: str, target: Mapping[str, float], gear_name: str, label: str = "",
-        *, _sequence: Optional[dict] = None,
+        *, _sequence: Optional[dict] = None, target_review_id=None,
     ) -> dict:
+        if target_review_id is not None:
+            checked = self.preview_target(target, gear_name)
+            if target_review_id != checked["target_review_id"]:
+                raise ConsoleError("target_changed", "目标、模型或碰撞结果已变化，请重新预览")
         if self.modes is not None and _sequence is None:
             with self._lock:
                 self._require_lease(session)
@@ -277,6 +301,8 @@ class ArmConsole(ArmLease):
         with self._select_mode(session, "jtc", continuation=_sequence is not None):
             with self._lock:
                 self._require_lease(session)
+                if target_review_id is not None and checked["model_sha256"] != self.model.source_sha256:
+                    raise ConsoleError("target_changed", "模型已变化，请重新预览目标")
                 if self._execution is not None or self._sequence is not _sequence:
                     raise ConsoleError("busy", "上一段运动或序列尚未结束")
                 reason = self._motion_ready()

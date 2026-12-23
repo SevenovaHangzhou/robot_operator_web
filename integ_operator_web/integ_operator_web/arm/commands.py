@@ -64,12 +64,17 @@ class ArmCommands:
                 raise ConsoleError("mode_unavailable", "未提供控制模式切换服务")
             return console.modes.switch_manual(connection, body["mode"])
         elif kind == "preview":
+            if self.entry == "arm" and body.get("check_collision") is True:
+                return console.preview_target(body["target"], body["gear"])
             return console.preview(body["target"], body["gear"])
         elif kind == "preview_sequence":
             return console.preview_sequence(body["steps"])
         elif kind == "review_pose":
             return console.review_pose(connection, body['name'])
         elif kind == "execute":
+            if self.entry == "arm" and "target_review_id" in body:
+                return console.execute(connection, body["target"], body["gear"],
+                                       target_review_id=body["target_review_id"])
             return console.execute(connection, body["target"], body["gear"])
         elif kind == "stop":
             return console.stop()

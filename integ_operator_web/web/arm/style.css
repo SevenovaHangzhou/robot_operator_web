@@ -157,6 +157,11 @@ dialog { width: min(480px, 92vw); padding: 22px 24px; color: var(--t1); backgrou
 dialog::backdrop { background: rgba(4,5,10,.6); }
 dialog form { display: grid; gap: 12px; }
 dialog p { margin: 0; color: var(--t2); }
+#confirm-collision { white-space: pre-line; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
+#confirm-collision.warning { padding: 10px 12px; background: rgba(255,87,110,.10); border-left: 3px solid var(--coral); }
+#confirm-collision.warning::first-line { color: var(--coral); font-size: 16px; font-weight: 700; }
+#confirm form { grid-template-columns: minmax(0, 1fr); }
+#confirm .row { position: sticky; bottom: 0; background: #171923; padding: 6px 0; }
 .confirm-table { width: 100%; font-size: 13px; border-collapse: collapse; }
 .confirm-table td { padding: 3px 4px; text-align: right; border-bottom: 1px solid var(--hair); }
 .confirm-table td:first-child { text-align: left; color: var(--t3); }

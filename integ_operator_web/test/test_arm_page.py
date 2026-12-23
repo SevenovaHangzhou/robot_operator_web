@@ -624,3 +624,31 @@ def test_manual_mode_websocket_requires_lease_and_never_publishes_a_trajectory(s
         await command(ws, 'release')
         await ws.close()
     run(app, scenario)
+
+
+def test_joint_target_review_bound_to_values_and_model(setup):
+    from dataclasses import replace
+    console, driver, _ = setup
+    app, _ = build(console)
+
+    async def scenario(client):
+        await login(client)
+        ws, _ = await connect(client)
+        assert 'collision' not in await command(ws, 'preview', **TARGET)
+        review = await command(ws, 'preview', check_collision=True, **TARGET)
+        assert review['collision']['status'] == 'unconfigured' and not driver.sent
+        checked = dict(TARGET, target_review_id=review['target_review_id'])
+        assert (await command(ws, 'execute', **checked))['error'] == 'lease_required'
+        console.release('s1')
+        assert (await command(ws, 'acquire'))['ok']
+        for change in (dict(gear='sport'), dict(target=TARGET['target'] | {'left_joint1': .3})):
+            assert (await command(ws, 'execute', **(checked | change)))['error'] == 'target_changed'
+        console.set_model(replace(console.model, source_sha256='different'))
+        assert (await command(ws, 'execute', **checked))['error'] == 'target_changed'
+        assert not driver.sent
+        review = await command(ws, 'preview', check_collision=True, **TARGET)
+        checked['target_review_id'] = review['target_review_id']
+        assert (await command(ws, 'execute', **checked))['ok']
+        assert len(driver.sent) == 1
+
+    run(app, scenario)

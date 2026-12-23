@@ -198,13 +198,14 @@
     </form>
   </div>
 
-  <dialog id="confirm" class="glass">
+  <dialog id="confirm" class="glass" aria-labelledby="confirm-title" aria-describedby="confirm-collision confirm-body">
     <form method="dialog">
       <b id="confirm-title">确认运动</b>
+      <p id="confirm-collision" role="alert"></p>
       <p id="confirm-body"></p>
       <table id="confirm-table" class="confirm-table"></table>
       <div class="row">
-        <button value="cancel" type="submit">取消</button>
+        <button value="cancel" type="submit" autofocus>取消</button>
         <button id="confirm-ok" value="ok" type="submit" class="primary">确认执行</button>
       </div>
     </form>

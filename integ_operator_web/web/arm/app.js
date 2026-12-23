@@ -1,5 +1,6 @@
 // Arm console page. The server checks every command; this page only proposes targets.
 import { experimentSpeed, receivedSequencesUI } from "./received-sequences.mjs";
+import { collisionNotice, unchanged } from "./target-confirm.mjs";
 import { ArmViewer } from "./viewer.js";
 import { CompletionSound } from "./completion-sound.mjs";
 import { controlHoldersText } from "../control-holders.js";
@@ -27,7 +28,7 @@ const state = {
   gear: null,
   target: {}, // SI: rad for revolute joints, m for prismatic joints
   edited: false, // true once the operator moved a slider since the last sync
-  pending: null, // {kind: "target"}
+  pending: null, // reviewed joint target and gear
   poses: [],
   experimentPackage: null,
   sequence: [], // {name, gear, dwell_s}, in execution order (repeats allowed)
@@ -188,6 +189,8 @@ $("login-form").addEventListener("submit", async (event) => {
 
 function disconnected() {
   disconnectRequests(pending);
+  state.pending = null;
+  if ($("confirm").open) $("confirm").close("cancel");
   state.status = null;
   controllerMode.update(null);
   completionSound.reset();
@@ -445,13 +448,26 @@ function renderTargets() {
 $("sync-btn").addEventListener("click", syncTargets);
 
 // ------------------------------------------------------------------ motion
-async function openConfirm(kind) {
-  if (!targetComplete()) return;
-  const preview = await guarded(() => post("/api/preview", { target: state.target, gear: state.gear }));
+function currentTarget(request) {
+  return !$("send-btn").disabled && !state.status?.sequence && unchanged(request, state);
+}
+
+async function openConfirm() {
+  if (!targetComplete() || state.pending) return;
+  const request = { target: { ...state.target }, gear: state.gear };
+  const preview = await guarded(() => post("/api/preview", { ...request, check_collision: true }));
   if (!preview) return;
-  const gear = state.info.gears.find((item) => item.name === state.gear);
-  state.pending = { kind };
-  $("confirm-title").textContent = "发送到目标";
+  if (!currentTarget(request)) return toast("目标或控制状态已变化，请重新预览", true);
+  const notice = collisionNotice(preview.collision);
+  if (!notice || !preview.target_review_id) return toast("未收到有效的目标碰撞检查结果，未发送", true);
+  const gear = state.info.gears.find((item) => item.name === request.gear);
+  state.pending = { ...request, target_review_id: preview.target_review_id };
+  $("confirm").returnValue = "cancel";
+  $("confirm-title").textContent = notice.warning ? "请核对目标姿态" : "发送到目标";
+  $("confirm-collision").textContent = notice.text;
+  $("confirm-collision").classList.toggle("warning", notice.warning);
+  $("confirm-ok").textContent = notice.warning ? "确认继续运行" : "确认执行";
+  $("confirm-ok").className = notice.warning ? "danger" : "primary";
   $("confirm-body").textContent =
     `${gear.label}档 · 预计 ${preview.duration_s.toFixed(1)} s · 最大关节变化 ` +
     `${preview.max_delta_deg.toFixed(1)}°` +
@@ -462,7 +478,7 @@ async function openConfirm(kind) {
   const rows = state.info.joints.map((joint) => {
     const units = unitFor(joint);
     const from = positions[joint.name] * units.scale;
-    const to = state.target[joint.name] * units.scale;
+    const to = request.target[joint.name] * units.scale;
     return `<tr><td>${joint.name}</td><td>${from.toFixed(1)} ${units.unit}</td><td>→</td>` +
       `<td>${to.toFixed(1)} ${units.unit}</td><td>${(to - from >= 0 ? "+" : "") + (to - from).toFixed(1)} ${units.unit}</td></tr>`;
   });
@@ -474,10 +490,11 @@ $("confirm").addEventListener("close", async () => {
   const pending = state.pending;
   state.pending = null;
   if ($("confirm").returnValue !== "ok" || !pending) return;
-  await guarded(() => post("/api/execute", { target: state.target, gear: state.gear }));
+  if (!currentTarget(pending)) return toast("目标或控制状态已变化，请重新预览", true);
+  await guarded(() => post("/api/execute", pending));
 });
 
-$("send-btn").addEventListener("click", () => openConfirm("target"));
+$("send-btn").addEventListener("click", openConfirm);
 $("stop-btn").addEventListener("click", () => guarded(() => post("/api/stop")));
 
 // ------------------------------------------------------------------ poses
@@ -787,7 +804,8 @@ function updateButtons() {
   const moving = Boolean(status && (status.moving || status.control_mode?.switching));
   const busy = status && status.enable.busy;
   const ready = status && status.motion_ready && mine && !moving && !pending.size;
-  $("send-btn").disabled = !ready || !state.info;
+  $("send-btn").disabled = !ready || !state.info || Boolean(status?.sequence);
+  if ($("confirm").open && $("send-btn").disabled) $("confirm").close("cancel");
   const sequencing = Boolean(status && status.sequence);
   $("stop-btn").disabled = !moving && !sequencing;
   $("sync-btn").disabled = moving;

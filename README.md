@@ -103,6 +103,12 @@ systemctl --user daemon-reload && systemctl --user enable --now robot-operator-w
 `deploy/start.sh` 只读取环境文件中的值；`OPERATOR_WEB_VIEW_MODEL` 填该机型的模型文件（与 `robot_driver`
 机型 manifest 的 `xacro_file` 一致）。页面功能与启动参数见 [integ_operator_web/README.md](integ_operator_web/README.md)。
 
+## 关节目标碰撞提示
+
+“发送到目标”预览时使用运行 URDF 的碰撞几何和机器的 `--jog-config` 中的机械臂及碰撞策略，依赖 `requirements-jog.txt`，无需开启 Rolling 运动。只检查终点的配置臂自碰和双臂互碰，包含模型中的末端碰撞体。网格按凸包计算。沿途、躯干、头部、底盘和现场环境不在检查范围内。
+
+检测到接触或重叠时，确认框提示“目标姿态会碰撞，是否确认继续运行？”。间距为正但低于配置余量时单独提示。取消或按 Esc 均不发送。确认时重新核对目标、档位、模型和碰撞结果，仍执行原控制权、使能、反馈与限位检查。未配置策略时明确提示未经检查，已配置但检查失败时拒绝本次发送。此提示仅用于关节目标按钮，其他运动入口保持原流程。
+
 ## 可选：末端控制子页面
 
 原 18131 末端控制已接入同一服务的 `/jog`，与 `/arm` 共用登录、配置、反馈和互斥控制权。
