@@ -87,7 +87,8 @@ def check_dds(environ=os.environ) -> None:
 
 def main(argv=None) -> int:
     share = Path(get_package_share_directory("integ_operator_web"))
-    parser = argparse.ArgumentParser(description=__doc__)
+    # A shortened --vacuum must not start selecting ROS now that it is the only backend.
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--bind-host", default="127.0.0.1", help="explicit interface IP")
     parser.add_argument("--port", type=int, default=18120)
     parser.add_argument("--cpus", required=True, help="validated housekeeping CPUs, e.g. 0-6")
@@ -97,15 +98,8 @@ def main(argv=None) -> int:
     parser.add_argument("--robot-id", default="", help="部署声明的机器标识，用于位姿兼容性核对")
     parser.add_argument("--head-config", type=Path, default=share / "config/head.yaml")
     parser.add_argument("--joint-state-topic", default="/joint_states")
-    vacuum = parser.add_mutually_exclusive_group()
-    vacuum.add_argument('--vacuum-ros', action='store_true',
-                        help='use the supervised ROS PLC adapter in place of the installed script')
-    vacuum.add_argument(
-        "--vacuum-script",
-        type=Path,
-        default=Path.home() / ".local/bin/vacuum",
-        help="optional operator-installed vacuum CLI; absent file disables the IO buttons",
-    )
+    parser.add_argument("--vacuum-ros", action="store_true",
+                        help="enable vacuum controls via ROS PLC services (disabled by default)")
     parser.add_argument(
         "--view-model-share",
         type=Path,
@@ -176,7 +170,6 @@ def main(argv=None) -> int:
                     "robot_id": args.robot_id,
                     "poses": args.poses,
                     "joint_state_topic": args.joint_state_topic,
-                    "vacuum_script": args.vacuum_script,
                     "vacuum_ros": args.vacuum_ros,
                     "view_model_share": view_share,
                     "view_model_file": view_file,

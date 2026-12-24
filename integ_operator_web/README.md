@@ -85,28 +85,28 @@ Yomk 服务边界、构建依赖和 `--view-mesh-cache` 显示缓存见 [Yomk �
 - 所有检查在服务端执行。浏览器只提交目标。
 - “停止”是软件平滑停车，不是急停。
 
-## 临时真空开关（2026-10-24）
+## 真空控制（仅 ROS）
 
 真空面板保留总泵和左右阀开关，另可单独启动左泵或右泵。启动只作用于所选泵，另一侧不变。
 单泵开启时总控显示“单泵开启”，总关仍由原停泵保护决定；压力不可用时普通停泵会被拒绝。
 开启状态不代表已建立真空或吸附成功；压力读数独立显示，不参与负载判断或开关联动。
 
-生产 ROS 2 PLC 部署可在 `OPERATOR_WEB_EXTRA_ARGS` 中显式选择 `--vacuum-ros`，与 `--vacuum-script` 互斥。此模式从配套 robot_driver 环境导入 `rt_control_interfaces.msg.PlcIoState`，使用独立 executor 和进程已有 ROS 上下文。订阅异常后按 1 至 30 秒退避重建，故障期间清空输出，直到收到新鲜有效样本。接收超时只标记无效，保留订阅等待下一帧。恢复从不重发请求。泵阀总控使用 `SetEnabled`，单泵启动使用 `Trigger`，手动调速使用 `SetVacuumSpeed`。三者共享命令锁，沿用控制权、动作互斥和 PLC 联锁。
+生产 ROS 2 PLC 部署需在 `OPERATOR_WEB_EXTRA_ARGS` 中显式指定 `--vacuum-ros` 才能启用真空控制。此模式从配套 robot_driver 环境导入 `rt_control_interfaces.msg.PlcIoState`，使用独立 executor 和进程已有 ROS 上下文。订阅异常后按 1 至 30 秒退避重建，故障期间清空输出，直到收到新鲜有效样本。接收超时只标记无效，保留订阅等待下一帧。恢复从不重发请求。泵阀总控使用 `SetEnabled`，单泵启动使用 `Trigger`，手动调速使用 `SetVacuumSpeed`。三者共享命令锁，沿用控制权、动作互斥和 PLC 联锁。
 
 `GET /api/arm/vacuum` 的 `diagnostics` 分别给出订阅、数字量回读、模拟量两路读寄存器是否完成和左右压力是否有效。数字量回读异常也可能来自双泵状态不一致。模拟量未启用时按未启用显示。超过 1 秒无样本时各通道显示未知。`last_valid_at` 是本次进程最后有效接收的 UTC 时间，浏览器按本地时区显示。`message` 保留驱动错误。驱动侧可在启动日志查找 `/plc/io_state fault` 和 `recovered` 快照。旧驱动不一定给出错误来源。
 
-未选择此模式时，后端复用现场用户安装的 `~/.local/bin/vacuum`，可通过 `--vacuum-script` 指定可信脚本。
-脚本不存在时显示“未配置”，不访问设备；页面启动及轮询仅读取状态，不写输出。
-此入口为本次现场临时 IO 操作，不替代主分支的公共真空接口及完整真空业务联锁。
+默认不启用泵阀输出与调速，`GET /api/arm/vacuum` 返回 `configured=false`、`valid=false`。压力只读显示独立保留。即使本机有旧脚本也不会加载，ROS 服务缺失或反馈失效时不切换后端。启动及轮询不写输出。
+
+升级时从启动配置中移除旧 `--vacuum-script` 及其路径。启动参数须用完整名称，旧参数或缩写将被拒绝。仅在部署已配套 ROS PLC 服务且需要真空操作时显式启用；无需删除主机上的旧文件。
 
 `GET /api/arm/vacuum` 需要登录，页面每 500 ms 请求缓存状态，超过 1.5 秒无更新禁用操作。单泵线圈状态超过 1 秒、编码无效或与总控状态不匹配时，单泵显示未知并禁止启动。`speeds` 单独显示两路 AO 寄存器读数，编辑滑块不改变回读。
 写入为 WebSocket 消息 `{type: "vacuum", output: "pump"|"left"|"right"|"left_pump"|"right_pump", enabled: bool, expected: bool}`。单侧泵只接受 enabled=true、expected=false，未收到有效的域内泵状态时禁用。
 写入需要原有登录、同源和控制权检查，运动、序列或使能切换期间拒绝；实际线圈值已与
 浏览器显示值不同则拒绝本次操作。写入后核对回显及读回；超时或未知结果不自动重试。
-写请求使用既有审计日志。脚本的文件锁协调同一用户的 CLI 与 Web 请求。
+写请求使用既有审计日志。
 
 接线映射由 PLC 节点的台套配置提供。网页不接受用户提供的线圈地址、脚本路径或 shell 命令。
-更换后端需要在无运动、无序列时重启 Web 操作台，刷新后重新登录、获取控制权。
+变更启动配置需要在无运动、无序列时重启 Web 操作台，刷新后重新登录、获取控制权。
 
 ## 真空压力显示（2026-10-27）
 
@@ -158,7 +158,7 @@ Yomk 服务边界、构建依赖和 `--view-mesh-cache` 显示缓存见 [Yomk �
 
 ## 启动
 
-与底盘页同一进程、同一端口（见上文「启动」），浏览器打开 `http://<主机地址>:18120/arm`。运行栈需使用发布 `arm_joint_trajectory` 能力的作用域，例如 `bench_left_arm`。手臂页启动参数：`--arm-config`、`--poses`、`--joint-state-topic`、`--vacuum-script`、`--view-model-share`。
+与底盘页同一进程、同一端口（见上文「启动」），浏览器打开 `http://<主机地址>:18120/arm`。运行栈需使用发布 `arm_joint_trajectory` 能力的作用域，例如 `bench_left_arm`。手臂页启动参数：`--arm-config`、`--poses`、`--joint-state-topic`、`--vacuum-ros`、`--view-model-share`。
 
 部署时通过 `--robot-id` 提供稳定的机器/标定版本标识。空值会在诊断中提示跨机器核对；不根据 IP、
 关节名或显卡型号推断机器身份。改变该标识后，旧位姿需要再次核对，普通序列使用独立的浏览器存储空间。

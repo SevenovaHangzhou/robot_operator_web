@@ -25,7 +25,7 @@ class ArmCommands:
         console = self.console
         if kind == "vacuum":
             if self._vacuum is None:
-                raise ConsoleError("vacuum_unavailable", "未配置真空控制工具")
+                raise ConsoleError("vacuum_unavailable", "未启用 ROS 真空控制")
             status = console.status(connection)
             if status["lease"] != "you":
                 raise ConsoleError("lease_required", "请先获取控制权")

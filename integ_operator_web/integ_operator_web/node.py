@@ -126,10 +126,9 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
     from .arm.model import resolve_mesh
     from .arm.target_collision import TargetCollision
     from .arm.ros_bridge import RosBridge, spin_in_background
-    from .arm.vacuum_control import VacuumControl
 
     config = config_from_mapping(yaml.safe_load(arm["config"].read_text(encoding="utf-8")))
-    bridge = RosBridge(arm["joint_state_topic"])
+    bridge = RosBridge(arm["joint_state_topic"], vacuum_ros=arm.get("vacuum_ros", False))
     console = ArmConsole(config, "", bridge, arm["poses"], robot_id=arm.get('robot_id', ''))
     bridge.attach_console(console)
     if jog_motion_enabled:
@@ -138,11 +137,9 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
         console.jog_output = RollingOutput(console, bridge, Sender(100))
     spin_in_background(bridge)
     vacuum = None
-    if arm.get('vacuum_ros'):
+    if bridge.pumps is not None:
         from .arm.ros_vacuum import RosVacuum
         vacuum = RosVacuum(pumps=bridge.pumps)
-    elif arm['vacuum_script'].is_file():
-        vacuum = VacuumControl(arm['vacuum_script'], pumps=bridge.pumps)
     page = ArmPage(
         console,
         sessions,

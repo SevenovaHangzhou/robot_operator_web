@@ -196,7 +196,7 @@ class ArmPage:
                 "valid": False,
                 "busy": False,
                 "outputs": {},
-                "message": "未配置真空控制工具",
+                "message": "未启用 ROS 真空控制",
             }
         else:
             state = await asyncio.get_running_loop().run_in_executor(None, self._vacuum.status)

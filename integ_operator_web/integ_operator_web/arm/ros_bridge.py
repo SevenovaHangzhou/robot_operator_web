@@ -51,7 +51,8 @@ def _duration(seconds: float) -> Duration:
 class RosBridge(Node):
     """Feeds ``ArmConsole`` and implements its ``Driver`` protocol."""
 
-    def __init__(self, joint_state_topic: str, *, node_name="integ_operator_web_arm") -> None:
+    def __init__(self, joint_state_topic: str, *, node_name="integ_operator_web_arm",
+                 vacuum_ros: bool = False) -> None:
         super().__init__(node_name)
         self.console: Optional[ArmConsole] = None
         self._group = ReentrantCallbackGroup()
@@ -92,7 +93,7 @@ class RosBridge(Node):
         self.set_enabled = services.set_enabled
         self.reset_fault = services.reset_fault
         self.battery_keys = BatteryKeys(self, self._group, ConsoleError)
-        self.pumps = PumpStarts(self, self._group)
+        self.pumps = PumpStarts(self, self._group) if vacuum_ros else None
         self._controllers = self.create_client(
             ListControllers, "/controller_manager/list_controllers", callback_group=self._group
         )
