@@ -12,7 +12,7 @@ from integ_operator_web.arm.console import ConsoleError
 
 class Console:
     def __init__(self):
-        self.state = {"lease": "you", "moving": False, "sequence": None, "enable": {"busy": False}}
+        self.state = {"lease": "you", "moving": False, "enable": {"busy": False}}
 
     def status(self, _connection):
         return self.state
@@ -29,7 +29,7 @@ class Keys:
 
 def commands(keys):
     console = Console()
-    return ArmCommands(console, None, None, None, None, lambda: None, battery_keys=keys), console
+    return ArmCommands(console, None, None, None, None, battery_keys=keys), console
 
 
 def test_forwards_one_explicit_request_when_holding_the_lease():
@@ -46,7 +46,6 @@ def test_forwards_one_explicit_request_when_holding_the_lease():
     [
         ({"lease": "other"}, "lease_required"),
         ({"moving": True}, "busy"),
-        ({"sequence": 3}, "busy"),
         ({"enable": {"busy": True}}, "busy"),
     ],
 )

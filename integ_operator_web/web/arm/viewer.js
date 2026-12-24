@@ -4,7 +4,6 @@ import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 import URDFLoader from "./vendor/URDFLoader.js";
 import { parseRobot, disposeRobots } from "../mesh_loading.mjs";
-import { TcpOverlay } from "../tcp-overlay.mjs";
 
 // Geometry is shared by the measured/target copies; do not retain raw STL buffers.
 THREE.Cache.enabled = false;
@@ -27,7 +26,6 @@ export class ArmViewer {
     this.controls.enableDamping = true;
     this.needsDraw = true;
     this.controls.addEventListener('change', () => { this.needsDraw = true; });
-    this.tcp = new TcpOverlay(this.scene, () => { this.needsDraw = true; });
     this.scene.add(new THREE.HemisphereLight(0xd8d3f5, 0x101323, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 1.8);
     key.position.set(2.5, -2.5, 4);
@@ -101,7 +99,6 @@ export class ArmViewer {
     this.ghost = ghost;
     this.scene.add(measured, ghost);
     this.frame(measured);
-    this.tcp.setReach(null);
     this.needsDraw = true;
   }
 
@@ -124,23 +121,9 @@ export class ArmViewer {
 
   setMeasured(values) { apply(this.measured, values); this.needsDraw = true; }
 
-  setCartesianMode(enabled) {
-    this.cartesianMode = enabled; this.tcp.setEnabled(enabled);
-    if (this.ghost) this.ghost.visible = !enabled;
-    this.needsDraw = true;
-  }
-
-  updateCartesian(state) {
-    const values = Object.fromEntries((state.model_joint_names || state.joint_names)
-      .map((name, i) => [name, (state.model_q_rad || state.q_rad)[i]]));
-    this.setMeasured(values); this.tcp.update(this.measured, state);
-    this.renderer.domElement.dataset.activeArm = state.selected_arm;
-    this.renderer.domElement.dataset.activeTip = state.tip;
-  }
-
   setGhost(values, visible) {
     if (!this.ghost) return;
-    this.ghost.visible = visible && !this.cartesianMode;
+    this.ghost.visible = visible;
     if (visible) apply(this.ghost, values);
     this.needsDraw = true;
   }

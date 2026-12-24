@@ -10,7 +10,6 @@ from .trajectory import Limits, Plan, TrajectoryPoint
 
 LEASE_TIMEOUT_S = 3.0
 STATE_STALE_S = 2.5
-MAX_SEQUENCE = 50
 
 
 class ConsoleError(Exception):
@@ -107,7 +106,6 @@ class Driver(Protocol):
         start: float,
         *,
         start_delay: float = 0.0,
-        trace=None,
         takeover_deadline: Optional[float] = None,
     ) -> float: ...
 
@@ -122,12 +120,11 @@ class _Execution:
     started: float  # monotonic time of trajectory t = 0 (the stamp)
     time_offset: float = 0.0  # trajectory time of ``plan`` t = 0
 
-    def plan_time(self, now: float) -> float:
-        return max(now - self.started - self.time_offset, 0.0)
-
-    label: str = ""
     operation: object = None
     interrupted: tuple = ()
+
+    def plan_time(self, now: float) -> float:
+        return max(now - self.started - self.time_offset, 0.0)
 
 
 @dataclass

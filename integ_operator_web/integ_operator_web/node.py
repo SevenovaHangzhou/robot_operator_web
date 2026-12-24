@@ -42,7 +42,6 @@ class OperatorWebNode(Node):
         for name, value in defaults.items():
             self.declare_parameter(name, value)
         self.declare_parameter("static_dir", "")
-        self.declare_parameter("jog_motion_enabled", False)
         # Status page: read-only MJPEG preview base URL of the NX camera service ("" hides cameras).
         self.declare_parameter("status_camera_base", "")
         # Status page: label shown next to "机器人状态"; the machine configuration supplies it.
@@ -114,7 +113,7 @@ class OperatorWebNode(Node):
         }
 
 
-def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=False):
+def arm_page(arm, sessions, operators, audit, static_dir):
     """The arm page and its ROS bridge (own executor thread), sharing login, lease rule and audit."""
     from ament_index_python.packages import get_package_share_directory
     import yaml
@@ -122,19 +121,14 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
     from .arm.console import ArmConsole
     from .arm.console_types import config_from_mapping
     from .arm.page import ArmPage
-    from .arm.jog import JogPage
     from .arm.model import resolve_mesh
     from .arm.target_collision import TargetCollision
     from .arm.ros_bridge import RosBridge, spin_in_background
 
     config = config_from_mapping(yaml.safe_load(arm["config"].read_text(encoding="utf-8")))
     bridge = RosBridge(arm["joint_state_topic"], vacuum_ros=arm.get("vacuum_ros", False))
-    console = ArmConsole(config, "", bridge, arm["poses"], robot_id=arm.get('robot_id', ''))
+    console = ArmConsole(config, "", bridge, robot_id=arm.get('robot_id', ''))
     bridge.attach_console(console)
-    if jog_motion_enabled:
-        from ._rolling_sender import Sender
-        from .arm.rolling_output import RollingOutput
-        console.jog_output = RollingOutput(console, bridge, Sender(100))
     spin_in_background(bridge)
     vacuum = None
     if bridge.pumps is not None:
@@ -156,9 +150,8 @@ def arm_page(arm, sessions, operators, audit, static_dir, *, jog_motion_enabled=
         battery_keys=bridge.battery_keys,
     )
     console.target_collision = TargetCollision(
-        arm.get('jog_settings'), lambda path: resolve_mesh(path, page._view_lookup))
-    return page, JogPage(page, settings=arm.get('jog_settings'),
-                         exit_log=Path.home() / '.local/state/rt-control/jog-exits.jsonl'), bridge
+        arm.get('target_settings'), lambda path: resolve_mesh(path, page._view_lookup))
+    return page, bridge
 
 
 def head_page(head, sessions, operators, audit, static_dir, arm_control=None):
@@ -292,10 +285,9 @@ def main(argv=None, *, software_test_only=False, audit_path=None, arm=None, head
     pages, bridge = (status,), None
     arm_control = None
     if arm is not None:
-        page, jog, bridge = arm_page(arm, sessions, operators, audit, static_dir,
-            jog_motion_enabled=node.get_parameter("jog_motion_enabled").value)
+        page, bridge = arm_page(arm, sessions, operators, audit, static_dir)
         arm_control = page.console
-        pages = (status, page, jog)
+        pages = (status, page)
     head_bridge = None
     if head is not None:
         page, head_bridge = head_page(head, sessions, operators, audit, static_dir, arm_control)
@@ -342,8 +334,6 @@ def main(argv=None, *, software_test_only=False, audit_path=None, arm=None, head
         thread.join(timeout=2)
         node.destroy_node()
         if bridge is not None:
-            if arm_control.jog_output is not None:
-                arm_control.jog_output.close()
             bridge.destroy_node()
         status_node.destroy_node()
         if head_bridge is not None:

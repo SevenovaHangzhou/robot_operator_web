@@ -34,7 +34,7 @@ KEPT = {
     "jerk_deg_s3",
     "alignment_deg",
     "release_deg",
-    "mode", "output", "expected", "dwell_s", "steps", "package_id", "request_id",
+    "mode", "output", "expected", "request_id",
     "model_sha256", "scope", "joint_names",
 }
 

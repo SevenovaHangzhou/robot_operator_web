@@ -22,7 +22,6 @@ from ..operators import Operators
 from ..session import PAGE_WS_HEARTBEAT_S, Sessions, same_origin
 from .console import ArmConsole, ConsoleError
 from .commands import ArmCommands
-from . import received_batches
 from .model import MESH_URL_PREFIX, ModelError, load_arm_model, resolve_mesh, without_visuals
 
 PAGE = "arm"
@@ -64,9 +63,7 @@ class ArmPage:
         self._view_meshes = view_meshes
         self._vacuum = vacuum
         self._battery_keys = battery_keys
-        self.experiment_receiver = None
         self._commands = ArmCommands(console, operators, set_enabled, reset_fault, vacuum,
-                                     lambda: self.experiment_receiver, entry=self.entry,
                                      battery_keys=battery_keys)
         self._status_period = status_period
         self._sockets: set[web.WebSocketResponse] = set()
@@ -93,9 +90,6 @@ class ArmPage:
         self._endpoint = bind(app, "/OperatorArm", command=self._commands.command,
                               snapshot=self.console.status)
         app.router.add_get("/arm", self._index)
-        # Receiver 1.4/1.5 pins and rewrites /static/arm/sequence-library.mjs.
-        # Serve the same unmodified file here so only the native inbox is mounted.
-        app.router.add_get("/arm/sequence-library.mjs", self._sequence_library)
         app.router.add_get("/api/arm/info", self._info)
         app.router.add_get("/api/arm/vacuum", self._vacuum_status)
         app.router.add_get("/api/arm/battery_keys", self._battery_keys_status)
@@ -105,14 +99,6 @@ class ArmPage:
         elif self._view_prefix:
             app.router.add_get(self._view_prefix + "{path:.+}", self._view_mesh)
         app.router.add_get("/ws/arm", self._websocket)
-        import os
-        self.experiment_receiver = None
-        if os.environ.get("ROBOT_EXPERIMENT_RECEIVER_CONFIG"):
-            from remote_execution.receiver import configured
-            self.experiment_receiver = configured(self)
-            self.experiment_receiver.attach(app)
-            if self.entry == "arm" and received_batches.enabled(self.experiment_receiver):
-                app.router.add_get("/api/arm/received-batches", self._received_batches)
         app.on_shutdown.append(self._on_shutdown)
         app.on_cleanup.append(self._wait_disconnects)
         app.cleanup_ctx.append(self._authority_worker)
@@ -161,17 +147,7 @@ class ArmPage:
             path = self._view_meshes.resolve(path)
         return web.FileResponse(path, headers=MESH_CACHE)
 
-    async def _sequence_library(self, request: web.Request) -> web.Response:
-        return web.FileResponse(self._web_dir / "sequence-library.mjs",
-                                headers={"Content-Type": "text/javascript", "Cache-Control": "no-store"})
-
-    async def _received_batches(self, request: web.Request) -> web.Response:
-        self._require_login(request)
-        result = await asyncio.to_thread(received_batches.catalog, self.experiment_receiver)
-        return web.json_response(result, headers={"Cache-Control": "no-store"})
-
     async def _info(self, request: web.Request) -> web.Response:
-        from hashlib import sha256
         self._require_login(request)
         model = self.console.model
         if self._view_text is not None:
@@ -195,12 +171,8 @@ class ArmPage:
             {
                 **self.console.static_info(),
                 "urdf": urdf,
-                "received_batches": self.entry == "arm" and received_batches.enabled(self.experiment_receiver),
                 "arm_links": list(model.arm_links) if model else [],
                 "view_model": self._view_metadata,
-                "pose_identity": self.console.pose_identity() if self.console.model else None,
-                "view_model_key": sha256((self._view_text or self.console.model.source_xml).encode()).hexdigest()
-                if self.console.model else None,
             }
         )
 
@@ -265,10 +237,10 @@ class ArmPage:
                     kind = body.get("type") if isinstance(body, dict) else None
                 except ValueError:
                     body, kind = {}, None
-                if operation is not None and kind not in ("stop", "release", *getattr(self, 'interrupt_commands', ())):
+                if operation is not None and kind not in ("stop", "release"):
                     await ws.send_json({"type": "result", "id": body.get("id") if isinstance(body, dict) else None,
                                         "ok": False, "error": "busy", "message": "上一条运动请求尚未结束"})
-                elif kind in ("execute", "goto_pose", "run_sequence", "run_experiment_package", "begin_motion", "set_control_mode", *getattr(self, 'concurrent_commands', ())):
+                elif kind in ("execute", "set_control_mode"):
                     # One in-flight execution. Stop/release must reach the shared
                     # authority while its worker waits for the mode service.
                     operation = asyncio.create_task(self._handle(ws, connection, message.data, login, client))
@@ -317,7 +289,6 @@ class ArmPage:
                 self._sockets.discard(ws)
 
     async def _push_status(self, ws: web.WebSocketResponse, connection: str, login=None) -> None:
-        poses_version = None
         while not ws.closed:
             if login is not None and not self._sessions.active(login):
                 await ws.close(code=4401, message=b'login expired')
@@ -325,13 +296,9 @@ class ArmPage:
             self.console.touch(connection)
             status = self._endpoint.snapshot(connection)
             status["control_holders"] = self._operators.holders()
-            poses = self.console.poses.list() if self.console.poses else []
-            version = json.dumps(poses, sort_keys=True)
-            if version != poses_version:
-                status["poses"], poses_version = poses, version
             await ws.send_json({"type": "status", **status})
             await asyncio.sleep(self._status_period)
 
     async def _handle(self, ws, connection, raw, login, client) -> None:
         await command_reply(ws, self._endpoint, raw, connection, login, client,
-                            self._audit, "" if self.entry == "arm" else self.entry + "_", (ConsoleError,))
+                            self._audit, "", (ConsoleError,))

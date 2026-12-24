@@ -8,13 +8,12 @@
 | --- | --- |
 | `/OperatorStatus/snapshot` | 只读整机状态，无命令端点 |
 | `/OperatorChassis/command`、`snapshot` | 底盘控制权、速度、停止与状态 |
-| `/OperatorArm/command`、`snapshot` | 机械臂、位姿、序列及既有 IO 操作 |
+| `/OperatorArm/command`、`snapshot` | 单次关节调试及既有 IO 操作 |
 | `/OperatorHead/command`、`snapshot` | 头部操作与状态 |
-| `/OperatorJog/command`、`snapshot` | 末端共享资源和 Rolling 输出入口 |
 
 `runtime/services.py` 为每个 aiohttp app 创建独立的公开 `YomkServer` 实例，以便测试和嵌入使用能独立关闭。请求使用新 `YomkMsg`、`Response` 和 `ResStatus`；没有旧 YomkApi 兼容层。实例 API 避免进程单例 shutdown 后不能重新初始化的限制。
 
-`arm/commands.py`、`head/commands.py` 持有操作策略；页面保留 HTTP/WS、认证、模型和连接寿命，`runtime/transport.py` 统一解析与审计。底盘异步使能结果、末端规划与心跳调度仍由原 asyncio 路径管理；不得搬进 Yomk 请求池而改变停止/保活时序。底层控制权、未知结果和停稳确认规则保持。
+`arm/commands.py`、`head/commands.py` 持有操作策略；页面保留 HTTP/WS、认证、模型和连接寿命，`runtime/transport.py` 统一解析与审计。底盘异步使能结果与心跳调度仍由原 asyncio 路径管理；不得搬进 Yomk 请求池而改变停止/保活时序。底层控制权、未知结果和停稳确认规则保持。
 
 所有服务注册完成后才监听 HTTP；启动失败关闭已创建的服务。关闭顺序为页面 socket、后台轮询、服务注销和框架关闭。框架不自动串行化业务请求，原控制模块的锁和资源屏障仍是唯一裁决者。
 
@@ -53,14 +52,7 @@ python3 tools/prepare_view_meshes.py \
 
 每个网格的显示目标为 20,000 个三角面；不连续的小零件可能保留更多面。默认只允许显示包围盒相对最长边偏移不超过 5%，否则明确记录 `retained_original` 并保留该网格原形。此项只控制显示质量，不是运动或安全阈值。`manifest.json` 记录逐文件原始/派生 SHA、压缩 SHA、面数、字节数与包围盒偏移。
 
-启动时校验当前 URDF、原始网格、派生网格和 gzip 内容；不匹配直接报错，需重新生成。状态、机械臂和末端页共享版本化网格 URL 与浏览器私有缓存，FileResponse 自动选用预压缩 gzip。正常启动不做网格简化，避免占用机器人操作时的 CPU。
-
-## 本次验证边界
-
-- 固定 Yomk 源码实际 Cython 构建并安装到临时前缀，使用编译模块完成服务/页面测试。
-- 离线 Python 测试覆盖服务隔离、类型拒绝、启动失败清理、认证、控制权、模式切换、停止、迟到结果、序列、末端控制及缓存失配。
-- Node 检查覆盖前端输入、网格并发/进度、接收序列等；浏览器使用本地空反馈预览，未连接设备。
-- 完整 ROS overlay 配置受本机缺少 `robot_interfaces_rolling_client` 安装前缀阻塞；未执行完整包构建、ROS 节点测试、现场部署或实机验收。兼容性检查的远端请求超时，使用本地 Git 中同一固定提交对象核验通过。
+启动时校验当前 URDF、原始网格、派生网格和 gzip 内容；不匹配直接报错，需重新生成。状态和机械臂页共享版本化网格 URL 与浏览器私有缓存，FileResponse 自动选用预压缩 gzip。正常启动不做网格简化，避免占用机器人操作时的 CPU。
 
 ## 换机器与显卡
 

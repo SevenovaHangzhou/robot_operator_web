@@ -42,7 +42,7 @@ export class BatteryKeys {
 
   allowed() {
     return this.access?.lease === 'you' && !this.access.moving &&
-      !this.access.sequence && !this.access.enable?.busy;
+      !this.access.enable?.busy;
   }
 
   latched() {
@@ -120,7 +120,7 @@ export class BatteryKeys {
       : configured ? '服务不可用' : '未配置';
     this.chip.className = `tag ${latched ? 'ok' : 'warn'}`;
     const accessMessage = !this.access ? '等待操作台连接' : this.access.lease !== 'you'
-      ? '获取控制权后可操作' : !allowed ? '等待当前运动、序列或使能操作结束' : '';
+      ? '获取控制权后可操作' : !allowed ? '等待当前运动或使能操作结束' : '';
     const otherHint = latched && (latched.left || latched.right)
       ? '有电池处于已断开状态：换好后先点“已更换”，才能操作另一块。' : '';
     this.message.textContent = this.pending ? '正在发送 Key 脉冲并确认松开…'

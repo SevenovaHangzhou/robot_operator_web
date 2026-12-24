@@ -41,11 +41,11 @@ def test_head_lost_result_remains_unknown_and_audit_preserves_identity():
     assert all(e['request_id'] == 42 for e in events)
 
 
-def test_audit_retains_sequence_mode_and_output_without_credentials():
+def test_audit_retains_mode_and_output_without_credentials_or_legacy_payloads():
     audit = AuditLog(None)
-    args = {'steps': [{'name': 'a', 'gear': 'slow', 'dwell_s': 2}],
-            'mode': 'rolling', 'output': 'left', 'enabled': True, 'expected': False}
-    audit.record('example', {**args, 'token': 'secret', 'cookie': 'secret'}, ok=True)
+    args = {'mode': 'rolling', 'output': 'left', 'enabled': True, 'expected': False}
+    audit.record('example', {**args, 'token': 'secret', 'cookie': 'secret',
+                             'steps': [{'name': 'a'}], 'package_id': 'obsolete'}, ok=True)
     assert audit.recent()[0]['args'] == args
     for i in range(205): audit.record('sample', {'name': str(i)}, ok=True)
     assert len(audit.recent()) == 200
