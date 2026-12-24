@@ -31,7 +31,7 @@ RT-Control 操作网页：一个进程、一个端口，页面有状态（首页
 ## 使用的接口
 
 公共接口（`robot_interfaces` 的 `contract/endpoints.yaml`）：
-`/rt/enable`、`/rt/disable`、`/rt/reset_fault`、`/rt/capabilities`、`/rt/readiness`、`/diagnostics`、
+`/rt/capabilities`、`/rt/readiness`、`/diagnostics`、
 `/joint_states`、`/rt/base/odom`、`/rt/battery/{left,right}/state`、`/rt/ultrasonic/channel1..8/range`、
 `/rt/arms/set_control_mode`、`/rt/arms/rolling/state`、`/rt/arms/follow_joint_trajectory`。
 
@@ -45,6 +45,7 @@ RT-Control 内部接口（不进公共仓库；行为以 `compat.yaml` 固定的
 
 | 接口 | 用途 |
 | --- | --- |
+| `/rt/enable`、`/rt/disable`、`/rt/reset_fault`（`rt_control_interfaces/srv/RtEnable`） | 底盘、机械臂与头部共用；仅显式操作触发。旧公共类型不能与新服务匹配，服务端与操作台须同窗切换或回退。 |
 | `/controller_manager/list_controllers`、`/controller_manager/list_hardware_components` | 控制器与硬件组件状态 |
 | `/controller_manager/get_parameters`、各控制器 `get_parameters` | 运行中的模型（`robot_description`）、关节列表、限位 |
 | `/enable_manager/get_parameters`（`motion_groups`、`<组>.motion_joints`）、`/<enable_manager>/<组>/confirm_standstill` | 机械臂所在运动组的关节、停稳确认 |
@@ -54,7 +55,7 @@ RT-Control 内部接口（不进公共仓库；行为以 `compat.yaml` 固定的
 | `/plc_io_modbus/battery/{left,right}/{power_off,replaced}`（`std_srvs/Trigger`）、`/plc_io_modbus/battery/power_off_state`（JSON 字符串，transient_local） | 电池 Key 断开与已更换确认；守卫由 PLC 节点执行（ELECTRI-273） |
 | `/plc_io_modbus/pump/{left,right}/start`（`std_srvs/Trigger`）、`/plc_io_modbus/pump/state`（`std_msgs/UInt8`） | 只启动指定侧，PLC 核对另一侧保持不变。位 0 左、位 1 右、255 无效；没有可信状态时禁止单侧启动（ELECTRI-286）。 |
 
-默认依赖保持不变。研华双泵回读使用 `deploy/advantech-vacuum/compat.yaml` 中的驱动版本，在独立工作区使用同目录的 `deps.repos` 和配套的 `rt_control_interfaces`。执行 `python3 tools/check_compat.py --root deploy/advantech-vacuum` 核对。该组合仅验证操作台与真空接口。
+本版使用根目录的配套锁和 15 轴接口。`deploy/advantech-vacuum/` 是迁移前双泵验证版本的历史锁，只可与当时版本的 Web 配套回退，不提供本版所需的域内 `RtEnable`。
 
 ## Yomk 控制台
 
