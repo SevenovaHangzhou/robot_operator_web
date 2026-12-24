@@ -30,5 +30,5 @@ def console_diagnostics(pages, binding):
             if console.jog_output is None:
                 checks.append({'code': 'cartesian_observe_only', 'level': 'info', 'message': '末端为观察模式，未配置运动输出'})
             if page._vacuum is None:
-                checks.append({'code': 'vacuum_unconfigured', 'level': 'info', 'message': '未配置真空输出控制工具'})
+                checks.append({'code': 'vacuum_unconfigured', 'level': 'info', 'message': '未启用 ROS 真空控制'})
     return result

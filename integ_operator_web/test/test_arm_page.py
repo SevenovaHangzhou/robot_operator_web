@@ -460,16 +460,23 @@ def test_vacuum_reads_need_login_and_writes_need_the_lease(setup):
     run(app, scenario)
 
 
-def test_absent_or_failing_vacuum_tool_is_reported(setup):
+def test_absent_or_failing_vacuum_backend_is_reported(setup):
     console, _, _ = setup
     console.release("s1")
     app, _ = build(console)
 
     async def absent(client):
         await login(client)
-        assert not (await (await client.get("/api/arm/vacuum")).json())["configured"]
+        state = await (await client.get("/api/arm/vacuum")).json()
+        assert not state["configured"] and not state["valid"] and not state["outputs"]
         ws, _ = await connect(client)
-        assert (await command(ws, "vacuum"))["error"] == "vacuum_unavailable"
+        assert (await command(ws, "acquire"))["ok"]
+        for output in ("pump", "left", "right", "left_pump", "right_pump"):
+            reply = await command(ws, "vacuum", output=output, enabled=True, expected=False)
+            assert reply["error"] == "vacuum_unavailable"
+        speed = await command(ws, "vacuum_speed", pump="left", voltage=1.0)
+        assert speed["error"] == "vacuum_speed_unavailable"
+        assert (await command(ws, "release"))["ok"]
 
     run(app, absent)
     vacuum = FakeVacuum(failure=True)
