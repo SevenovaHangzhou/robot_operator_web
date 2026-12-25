@@ -25,7 +25,7 @@ class Gear:
     name: str
     label: str
     limits: Limits  # rad units
-    prismatic_limits: Optional[Limits] = None  # explicit m units for moving linear axes
+    prismatic_limits: Optional[Limits] = None  # explicit m/s and m/s² limits for moving linear axes
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,10 @@ class ConsoleConfig:
 
 def config_from_mapping(document: Mapping) -> ConsoleConfig:
     radians = math.radians
+    for name, item in document["gears"].items():
+        if any(key in item for key in ("velocity_m_s", "acceleration_m_s2", "jerk_m_s3")):
+            if not all(key in item for key in ("velocity_m_s", "acceleration_m_s2")):
+                raise ValueError(f"{name} must configure velocity_m_s and acceleration_m_s2 together")
     gears = tuple(
         Gear(
             name,
@@ -58,9 +62,13 @@ def config_from_mapping(document: Mapping) -> ConsoleConfig:
                 radians(float(item["acceleration_deg_s2"])),
                 radians(float(item["jerk_deg_s3"])),
             ),
-            Limits(*(float(item[key]) for key in
-                     ("velocity_m_s", "acceleration_m_s2", "jerk_m_s3")))
-            if any(key in item for key in ("velocity_m_s", "acceleration_m_s2", "jerk_m_s3")) else None,
+            Limits(
+                float(item["velocity_m_s"]),
+                float(item["acceleration_m_s2"]),
+                float(item["jerk_m_s3"]) if "jerk_m_s3" in item else None,
+            )
+            if any(key in item for key in ("velocity_m_s", "acceleration_m_s2", "jerk_m_s3"))
+            else None,
         )
         for name, item in document["gears"].items()
     )

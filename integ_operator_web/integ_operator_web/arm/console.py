@@ -226,8 +226,17 @@ class ArmConsole(ArmLease):
 
     def _limits(self, gear: Gear, start, target) -> Limits:
         """Gear limits, capped by the Robot Model velocity of every moving joint."""
-        velocity = gear.limits.velocity
-        acceleration, jerk = gear.limits.acceleration, gear.limits.jerk
+        moving_revolute = any(
+            not joint.prismatic and abs(goal - origin) > 1e-9
+            for joint, origin, goal in zip(self.model.joints, start, target)
+        )
+        moving_prismatic = any(
+            joint.prismatic and abs(goal - origin) > 1e-9
+            for joint, origin, goal in zip(self.model.joints, start, target)
+        )
+        velocity = math.inf if moving_prismatic and not moving_revolute else gear.limits.velocity
+        acceleration = math.inf if moving_prismatic and not moving_revolute else gear.limits.acceleration
+        jerk = gear.limits.jerk
         distance = max(abs(goal-origin) for origin, goal in zip(start, target))
         for joint, origin, goal in zip(self.model.joints, start, target):
             delta = abs(goal-origin)
@@ -235,13 +244,16 @@ class ArmConsole(ArmLease):
                 continue
             if joint.prismatic:
                 if gear.prismatic_limits is None:
-                    raise ConsoleError("missing_prismatic_limits", "移动关节需要明确配置米制速度、加速度和 jerk")
-                # The path uses the largest numerical displacement. Divide by
-                # this axis's direction to obtain consistent path-unit bounds.
+                    raise ConsoleError("missing_prismatic_limits", "移动关节需要配置米制速度和加速度")
                 ratio = distance / delta
-                velocity = min(velocity, min(joint.velocity, gear.prismatic_limits.velocity)*ratio)
-                acceleration = min(acceleration, gear.prismatic_limits.acceleration*ratio)
-                jerk = min(jerk, gear.prismatic_limits.jerk*ratio)
+                metric_velocity = min(joint.velocity, gear.prismatic_limits.velocity)
+                if not moving_revolute and moving_prismatic:
+                    velocity = min(velocity, metric_velocity)
+                else:
+                    velocity = min(velocity, metric_velocity * ratio)
+                acceleration = min(acceleration, gear.prismatic_limits.acceleration * ratio)
+                if gear.prismatic_limits.jerk is not None:
+                    jerk = min(jerk, gear.prismatic_limits.jerk * ratio)
             else:
                 velocity = min(velocity, joint.velocity)
         return Limits(velocity, acceleration, jerk)
