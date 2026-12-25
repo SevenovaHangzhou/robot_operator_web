@@ -11,24 +11,31 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Sequence
+from typing import Optional, Sequence
 
 EPSILON = 1e-12
 
 
 @dataclass(frozen=True)
 class Limits:
-    """Path limits in joint units (rad, rad/s, rad/s^2, rad/s^3)."""
+    """Path limits in joint units.
+
+    Prismatic gear configuration may omit ``jerk`` when the lift has only
+    velocity and acceleration limits. Trajectory planning still receives a
+    path jerk from the angular gear policy.
+    """
 
     velocity: float
     acceleration: float
-    jerk: float
+    jerk: Optional[float]
 
     def __post_init__(self) -> None:
-        for name in ("velocity", "acceleration", "jerk"):
+        for name in ("velocity", "acceleration"):
             value = getattr(self, name)
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} limit must be positive and finite")
+        if self.jerk is not None and (not math.isfinite(self.jerk) or self.jerk <= 0.0):
+            raise ValueError("jerk limit must be positive and finite when provided")
 
 
 @dataclass(frozen=True)
